@@ -266,8 +266,10 @@ function Waypoints.Rename(id, newName)
 end
 
 -- "Close enough to what you clicked" tolerance for removing a waypoint by
--- clicking near it (normalized map units, roughly 4% of the map's size).
-local REMOVE_CLICK_RADIUS = 0.04
+-- clicking near it (normalized map units). 0.012 is about the 20 px pin
+-- itself on a normal-size map; it was 0.04 (~40 px) until 2026-12-03, which
+-- made shift+click remove a nearby waypoint when you meant to add a second.
+local REMOVE_CLICK_RADIUS = 0.012
 
 -- Finds whichever of YOUR OWN waypoints on this map is nearest (x,y) --
 -- used by shift-clicking the world map -- WITHOUT removing it yet, so the

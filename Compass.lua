@@ -211,6 +211,7 @@ local function renderBearingIcons(pool, acquire, items, px, py, heading, width, 
 				shown = shown + 1
 				local icon = acquire(shown)
 				icon:ClearAllPoints()
+				icon.wfDist = dx * dx + dy * dy -- for layerIcons (nearer on top)
 				icon:SetPoint("CENTER", strip, "CENTER", headingToPixel(diff, width, fov), yOffset)
 				if style then style(icon, item) end
 				applyDynamicIcon(icon, diff, fov)
@@ -523,6 +524,32 @@ local function hideAllIcons()
 		for i = 1, #pool do pool[i]:Hide() end
 	end
 	if questDistanceText then questDistanceText:Hide() end
+end
+
+-- SAME-DIRECTION ICONS (2026-12-03): icons in the same direction still
+-- overlap in the one row (the player didn't want extra rows); this only
+-- decides which is drawn on top. By type first, top to bottom as listed in
+-- LAYER_ORDER; within one type the nearer icon is on top. Frame levels are
+-- set fresh every update, so the order follows you as you move.
+local LAYER_ORDER = { -- top first
+	wpPool, corpsePool, questPool, partyPool, flightPool,
+	auctioneerPool, bankPool, mailboxPool, innkeeperPool, poiPool, pingPool,
+}
+local LEVELS_PER_TYPE = 50 -- room for that many icons of one type
+
+local function layerIcons()
+	local base = strip:GetFrameLevel() + 1
+	for rank, pool in ipairs(LAYER_ORDER) do
+		local shown = {}
+		for i = 1, #pool do
+			if pool[i]:IsShown() then shown[#shown + 1] = pool[i] end
+		end
+		table.sort(shown, function(a, b) return (a.wfDist or math.huge) > (b.wfDist or math.huge) end) -- far first
+		local typeBase = base + (#LAYER_ORDER - rank) * LEVELS_PER_TYPE
+		for i, icon in ipairs(shown) do
+			icon:SetFrameLevel(typeBase + math.min(i, LEVELS_PER_TYPE - 1))
+		end
+	end
 end
 
 -- Confirmed live in a party dungeon: GetPlayerFacing, map/world position (for
@@ -941,6 +968,7 @@ local function updateCompass()
 						icon.unit = member.unit -- for the hover tooltip (see makePartyPool)
 						icon:SetSize(PC.db.options.compassPartyIconSize, PC.db.options.compassPartyIconSize)
 						icon:ClearAllPoints()
+						icon.wfDist = dx * dx + dy * dy -- for layerIcons (nearer on top)
 						icon:SetPoint("CENTER", strip, "CENTER", headingToPixel(diff, width, fov), iconY) -- bottom row, same as waypoints
 						applyPortrait(icon, member.unit, 1)
 						applyDynamicIcon(icon, diff, fov)
@@ -958,6 +986,7 @@ local function updateCompass()
 				icon.unit = member.unit -- for the hover tooltip (see makePartyPool)
 				icon:SetSize(PC.db.options.compassPartyIconSize, PC.db.options.compassPartyIconSize)
 				icon:ClearAllPoints()
+				icon.wfDist = math.huge -- no bearing: under the others
 				icon:SetPoint("RIGHT", strip, "RIGHT", -4, iconY - (edgeShown - 1) * 18)
 				applyPortrait(icon, member.unit, 0.45)
 				icon:Show()
@@ -967,6 +996,8 @@ local function updateCompass()
 	else
 		for i = 1, #partyPool do partyPool[i]:Hide() end
 	end
+
+	layerIcons()
 end
 
 -- /wf facingcheck -- a live test for instances, where the compass freezes

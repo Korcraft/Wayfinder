@@ -220,17 +220,99 @@ local function oursToSee(locFaction)
 end
 
 PC.Locations = PC.Locations or {}
-function PC.Locations.Init() end
+
+-- LEARNED MAILBOXES (2026-12-03): the built-in list misses mailboxes (all of
+-- the new Forever zones, and at least one the player stood at). Opening a
+-- mailbox (MAIL_SHOW) saves where you're standing, unless a known mailbox
+-- (built-in or learned) is already within LEARN_RADIUS yards. Learned ones
+-- are account-wide (WayfinderDB.learnedLocations), local only (not sent to
+-- the party), and join GetAll("Mailbox"), so the compass and map show them
+-- with the normal mailbox icon and nearest-only rule. Indoors/instances
+-- where the game gives no position: nothing is saved.
+local LEARN_RADIUS = 15 -- yards; you open a mailbox from a few yards away, on any side
+
+local function learnedList(category)
+	PC.db.learnedLocations = PC.db.learnedLocations or {}
+	PC.db.learnedLocations[category] = PC.db.learnedLocations[category] or {}
+	return PC.db.learnedLocations[category]
+end
+
+-- Yards between two spots on the same map, or nil if the map size is unknown.
+local function yardsApart(uiMapID, x1, y1, x2, y2)
+	if not (C_Map and C_Map.GetMapWorldSize) then return nil end
+	local ok, w, h = pcall(C_Map.GetMapWorldSize, uiMapID)
+	if not ok or not w or w <= 0 or not h or h <= 0 then return nil end
+	local dx, dy = (x1 - x2) * w, (y1 - y2) * h
+	return math.sqrt(dx * dx + dy * dy)
+end
+
+local function learnHere(category, label)
+	local uiMapID = C_Map.GetBestMapForUnit("player")
+	local pos = uiMapID and C_Map.GetPlayerMapPosition(uiMapID, "player")
+	if not pos then return end
+	local x, y = pos:GetXY()
+	if not x or not y or (x == 0 and y == 0) then return end
+	for _, loc in ipairs(PC.Locations.GetAll(category)) do
+		if loc.uiMapID == uiMapID then
+			local yards = yardsApart(uiMapID, x, y, loc.x, loc.y)
+			-- Unknown map size: fall back to about 1% of the map.
+			if (yards and yards <= LEARN_RADIUS) or (not yards and math.abs(loc.x - x) < 0.01 and math.abs(loc.y - y) < 0.01) then
+				return -- already known
+			end
+		end
+	end
+	local mapInfo = C_Map.GetMapInfo and C_Map.GetMapInfo(uiMapID)
+	table.insert(learnedList(category), {
+		uiMapID = uiMapID, x = x, y = y, zoneName = mapInfo and mapInfo.name, learned = true,
+	})
+	print("|cff33ff99Wayfinder|r learned this " .. label .. " (" .. string.format("%.1f, %.1f", x * 100, y * 100)
+		.. "). It now shows on your map and compass.")
+end
+
+function PC.Locations.Init()
+	local events = CreateFrame("Frame")
+	events:RegisterEvent("MAIL_SHOW")
+	events:SetScript("OnEvent", function()
+		pcall(learnHere, "Mailbox", "mailbox")
+	end)
+end
+
 function PC.Locations.GetAll(category)
-	local all = PC.LocationsData[category]
-	if not all then return {} end
 	local list = {}
-	for _, loc in ipairs(all) do
+	for _, loc in ipairs(PC.LocationsData[category] or {}) do
 		if oursToSee(loc.faction) then
 			list[#list + 1] = loc
 		end
 	end
+	local learned = PC.db and PC.db.learnedLocations and PC.db.learnedLocations[category]
+	for _, loc in ipairs(learned or {}) do list[#list + 1] = loc end
 	return list
+end
+
+-- /wf forgetmailbox: removes the learned mailbox nearest you on this map
+-- (built-in ones can't be removed).
+function PC.Locations.ForgetNearest(category, label)
+	local uiMapID = C_Map.GetBestMapForUnit("player")
+	local pos = uiMapID and C_Map.GetPlayerMapPosition(uiMapID, "player")
+	local list = PC.db.learnedLocations and PC.db.learnedLocations[category]
+	if not (pos and list) then
+		print("|cff33ff99Wayfinder|r no learned " .. label .. " here.")
+		return
+	end
+	local x, y = pos:GetXY()
+	local best, bestDist
+	for i, loc in ipairs(list) do
+		if loc.uiMapID == uiMapID then
+			local d = (loc.x - x) ^ 2 + (loc.y - y) ^ 2
+			if not bestDist or d < bestDist then best, bestDist = i, d end
+		end
+	end
+	if not best then
+		print("|cff33ff99Wayfinder|r no learned " .. label .. " on this map.")
+		return
+	end
+	table.remove(list, best)
+	print("|cff33ff99Wayfinder|r forgot the learned " .. label .. " nearest you.")
 end
 
 -- /wf locationscheck -- prints exactly what location data exists for your

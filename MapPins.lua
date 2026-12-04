@@ -126,11 +126,10 @@ end
 -- ---------------------------------------------------------------------------
 -- Map-click gestures -- defined first so the pin pool below can attach the
 -- exact same handling to each pin frame (see the note on handleMapClick).
---   Double-left-click   -> TEMP waypoint there (~15 min, shared with party)
 --   Alt + left-click    -> PERMANENT waypoint there (local to you only)
---   Shift + left-click  -> remove whichever of YOUR OWN waypoints is
---                          nearest to that spot (confirms first for
---                          permanent ones -- see the StaticPopup below)
+--   Shift + left-click  -> on/near one of YOUR OWN waypoints: remove it
+--                          (confirms first for permanent ones -- see the
+--                          StaticPopup below); anywhere else: TEMP waypoint
 -- Right-click is never hooked -- that's the map's native zoom-out.
 --
 -- Ctrl+click was the first choice for "permanent waypoint" but Blizzard's
@@ -153,15 +152,39 @@ StaticPopupDialogs["WAYFINDER_DELETE_PERMANENT"] = {
 	hideOnEscape = true,
 }
 
-local DOUBLE_CLICK_WINDOW = 0.4 -- seconds
-local lastClickTime = -1
-
 local function cursorToMapPosition()
 	local canvas = WorldMapFrame:GetCanvas()
 	if not canvas:IsMouseOver() then return nil end
 	local x, y = WorldMapFrame.ScrollContainer:GetNormalizedCursorPosition()
 	if type(x) ~= "number" or type(y) ~= "number" then return nil end
 	return x, y
+end
+
+-- MAP CLICKS THAT ALSO NAVIGATE (2026-12-03): near a zone edge (or on a
+-- continent map) the map's own left-click switches to another map on mouse
+-- UP, before our OnMouseUp hook runs, so the old code read the NEW map and
+-- the two clicks of a double-click landed on different maps. Fix: the map
+-- and spot are recorded on mouse DOWN, before the map acts. A waypoint
+-- gesture uses that record (for a double-click, the first click's), and if
+-- the map moved, it's put back. Plain single clicks still navigate normally.
+local pressed -- { mapID, x, y } from the last left mouse-down on the map
+
+local function recordPress(button)
+	if button ~= "LeftButton" then return end
+	local mapID = WorldMapFrame:GetMapID()
+	local x, y = cursorToMapPosition()
+	pressed = (mapID and x) and { mapID = mapID, x = x, y = y } or nil
+end
+
+-- Back to the map the gesture was made on, if the map's own click moved it.
+local function returnTo(mapID)
+	if WorldMapFrame:GetMapID() ~= mapID then
+		WorldMapFrame:SetMapID(mapID)
+		-- The map may finish its own navigation a frame later; check again.
+		C_Timer.After(0, function()
+			if WorldMapFrame:IsShown() and WorldMapFrame:GetMapID() ~= mapID then WorldMapFrame:SetMapID(mapID) end
+		end)
+	end
 end
 
 -- The one real gesture handler, shared by BOTH the map's own OnMouseUp AND
@@ -173,17 +196,25 @@ end
 -- shift-click silently did nothing when clicking directly on an icon.
 local function handleMapClick(button)
 	if button ~= "LeftButton" then return end -- right-click: untouched, native zoom-out
-	local mapID = WorldMapFrame:GetMapID()
-	local nx, ny = cursorToMapPosition()
-	if not mapID or not nx then return end
+	local click = pressed
+	pressed = nil
+	if not click then return end
+	local mapID, nx, ny = click.mapID, click.x, click.y
 
 	-- No chat prints for any of these map-click actions on purpose -- the
 	-- icon appearing/disappearing on the map is already the feedback; a
 	-- print on every single click gets old fast. Slash commands still
 	-- print confirmations (those are deliberate, typed, and infrequent).
+	-- Shift+click toggles: on (or near) one of your waypoints it removes it,
+	-- anywhere else it drops a temp waypoint. One click, so it works even
+	-- where the map's own click navigates (zone edges), unlike double-click.
 	if IsShiftKeyDown() then
+		returnTo(mapID)
 		local id, entry = PC.Waypoints.FindNearest(mapID, nx, ny)
-		if not id then return end
+		if not id then
+			PC.Waypoints.AddAt(mapID, { x = nx, y = ny }, nil, nil, true)
+			return
+		end
 		if entry.kind == "P" then
 			StaticPopup_Show("WAYFINDER_DELETE_PERMANENT", entry.name, nil, id)
 		else
@@ -193,17 +224,12 @@ local function handleMapClick(button)
 	end
 
 	if IsAltKeyDown() then
+		returnTo(mapID)
 		PC.Waypoints.AddAt(mapID, { x = nx, y = ny }, nil, nil, false)
 		return
 	end
-
-	local now = GetTime()
-	if lastClickTime > 0 and (now - lastClickTime) < DOUBLE_CLICK_WINDOW then
-		lastClickTime = -1 -- don't let a 3rd click chain into another double-click
-		PC.Waypoints.AddAt(mapID, { x = nx, y = ny }, nil, nil, true)
-	else
-		lastClickTime = now
-	end
+	-- Plain clicks are left to the map (double-click no longer places a
+	-- waypoint as of 2026-12-03 -- shift+click replaced it).
 end
 
 -- ---------------------------------------------------------------------------
@@ -232,6 +258,7 @@ local function acquirePin()
 		end)
 		pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		-- Same click handling the map itself has -- see handleMapClick above.
+		pin:SetScript("OnMouseDown", function(_, button) recordPress(button) end)
 		pin:SetScript("OnMouseUp", function(_, button) handleMapClick(button) end)
 
 		-- Name tag for permanent waypoints: a small label above the pin,
@@ -646,6 +673,9 @@ function MapPins.Refresh()
 end
 
 local function setupMapClickGestures()
+	WorldMapFrame.ScrollContainer:HookScript("OnMouseDown", function(_, button)
+		recordPress(button)
+	end)
 	WorldMapFrame.ScrollContainer:HookScript("OnMouseUp", function(_, button)
 		handleMapClick(button)
 	end)

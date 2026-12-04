@@ -19,9 +19,9 @@ Width, height, field of view, colors, and icon sizes are all configurable per el
 
 Mark a spot on the world map and it's automatically shared with your party:
 
-- **Double-click** the map — permanent waypoint (stays until you remove it)
-- **Alt+click** the map — temporary waypoint (expires after 15 minutes, can't be named)
-- **Shift-click** a waypoint (on the map or compass) — remove it
+- **Shift-click** the map — temporary waypoint (expires after 15 minutes, shared with your party)
+- **Alt+click** the map — permanent waypoint (stays until you remove it, only on your map)
+- **Shift-click** one of your waypoints (on the map or compass) — remove it
 
 Waypoints show on both the world map and the compass HUD, for you and everyone in your party.
 

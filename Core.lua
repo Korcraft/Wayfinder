@@ -174,9 +174,9 @@ end)
 
 local function printHelp()
 	print("|cff33ff99Wayfinder|r commands:")
-	print("  On the world map right now: Double-click = temp waypoint (~15 min, shared, color-coded)")
+	print("  On the world map right now: Shift+click = temp waypoint (~15 min, shared, color-coded)")
+	print("                              Shift+click on one of yours = remove it (confirms first if permanent)")
 	print("                              Alt+click = permanent waypoint (local only)")
-	print("                              Shift+click = remove nearest of yours (confirms first if permanent)")
 	print("                              Right-click is untouched -- that's still the map's native zoom-out")
 	print("  /wf wp temp                   - add a 15-minute waypoint at your current position (shared with party, can't be named)")
 	print("  /wf wp remove <name>          - remove one of YOUR waypoints by name")
@@ -191,6 +191,7 @@ local function printHelp()
 	print("  /wf flightcheck    - print exactly what flight points are returned for your current zone")
 	print("  /wf flightzones    - test the flight point zone filter on every zone of every continent")
 	print("  /wf locationscheck - print exactly what AH/bank/mailbox data exists for your current zone")
+	print("  /wf forgetmailbox  - forget the learned mailbox nearest you (opening a mailbox Wayfinder doesn't know learns it)")
 	print("  /wf corpsecheck    - print exactly what's tracked for your own corpse's location")
 end
 
@@ -284,6 +285,8 @@ SlashCmdList.WAYFINDER = function(msg)
 		if PC.FlightPoints then PC.FlightPoints.Debug() end
 	elseif cmd == "locationscheck" then
 		if PC.Locations then PC.Locations.Debug() end
+	elseif cmd == "forgetmailbox" then
+		if PC.Locations then PC.Locations.ForgetNearest("Mailbox", "mailbox") end
 	elseif cmd == "corpsecheck" then
 		if PC.Corpse then PC.Corpse.Debug() end
 	else
