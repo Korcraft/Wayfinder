@@ -392,7 +392,9 @@ local corpsePool, acquireCorpse = makeLocationPool()
 -- fn(uiMapID) for the map you're standing on, which returns a list of
 -- { x = 0-1, y = 0-1, texture = path, color = {r,g,b} (optional),
 --   size = pixels (optional), tooltip = text (optional),
---   showDistance = true to show yards under the icon (optional) }, or nil.
+--   showDistance = true to show yards under the icon (optional),
+--   creature = NPC ID to show that NPC's face instead (optional; the texture
+--   shows until the face has loaded, or if it never does) }, or nil.
 -- It's called every frame, so the provider should cache its answer.
 local externalPool, acquireExternal = makeLocationPool()
 local providers = {}
@@ -973,6 +975,29 @@ local function updateCompass()
 			local c = m.color
 			icon.bg:SetVertexColor(c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, 1)
 			icon.tooltipText = m.tooltip
+			-- creature: the NPC's face, a 3D portrait over the texture. The
+			-- texture hides once the model has loaded. Pool icons are reused,
+			-- so a marker without one puts the plain texture back.
+			if m.creature then
+				if not icon.face then
+					icon.face = CreateFrame("PlayerModel", nil, icon)
+					icon.face:SetAllPoints()
+					icon.face:SetScript("OnModelLoaded", function(f)
+						f:SetPortraitZoom(1)
+						icon.bg:SetAlpha(0)
+					end)
+				end
+				if icon.face.npc ~= m.creature or not icon.face:IsShown() then
+					icon.face.npc = m.creature
+					icon.bg:SetAlpha(1)
+					icon.face:Show()
+					icon.face:SetCreature(m.creature)
+					icon.face:SetPortraitZoom(1)
+				end
+			elseif icon.face and icon.face:IsShown() then
+				icon.face:Hide()
+				icon.bg:SetAlpha(1)
+			end
 			-- showDistance: yards under the icon, like the focused quest's
 			-- distance. renderBearingIcons has already set icon.wfDist
 			-- (squared yards) before calling this.
