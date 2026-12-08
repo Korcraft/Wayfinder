@@ -386,6 +386,20 @@ local bankPool, acquireBank = makeLocationPool()
 local mailboxPool, acquireMailbox = makeLocationPool()
 local innkeeperPool, acquireInnkeeper = makeLocationPool()
 local corpsePool, acquireCorpse = makeLocationPool()
+
+-- Markers from other addons (e.g. Bookworm's library books). An addon calls
+-- Wayfinder.RegisterCompassProvider(name, fn); every compass update calls
+-- fn(uiMapID) for the map you're standing on, which returns a list of
+-- { x = 0-1, y = 0-1, texture = path, color = {r,g,b} (optional),
+--   size = pixels (optional), tooltip = text (optional),
+--   showDistance = true to show yards under the icon (optional) }, or nil.
+-- It's called every frame, so the provider should cache its answer.
+local externalPool, acquireExternal = makeLocationPool()
+local providers = {}
+function PC.RegisterCompassProvider(name, fn)
+	if type(name) == "string" and type(fn) == "function" then providers[name] = fn end
+end
+
 local poiPool, acquirePoi = makeSwatchPool()
 local pingPool, acquirePing = makeSwatchPool()
 
@@ -517,7 +531,7 @@ end
 -- the outside world can't stay frozen on the HUD at meaningless bearings.
 local ALL_ICON_POOLS = {
 	wpPool, partyPool, questPool, flightPool, auctioneerPool,
-	bankPool, mailboxPool, innkeeperPool, corpsePool, poiPool, pingPool,
+	bankPool, mailboxPool, innkeeperPool, corpsePool, externalPool, poiPool, pingPool,
 }
 local function hideAllIcons()
 	for _, pool in ipairs(ALL_ICON_POOLS) do
@@ -533,7 +547,7 @@ end
 -- set fresh every update, so the order follows you as you move.
 local LAYER_ORDER = { -- top first
 	wpPool, corpsePool, questPool, partyPool, flightPool,
-	auctioneerPool, bankPool, mailboxPool, innkeeperPool, poiPool, pingPool,
+	auctioneerPool, bankPool, mailboxPool, innkeeperPool, externalPool, poiPool, pingPool,
 }
 local LEVELS_PER_TYPE = 50 -- room for that many icons of one type
 
@@ -937,6 +951,43 @@ local function updateCompass()
 	else
 		for i = 1, #corpsePool do corpsePool[i]:Hide() end
 	end
+
+	-- Markers from other addons (see PC.RegisterCompassProvider).
+	local externals = {}
+	for _, fn in pairs(providers) do
+		local ok, list = pcall(fn, uiMapID)
+		if ok and type(list) == "table" then
+			for _, m in ipairs(list) do
+				if type(m) == "table" and m.x and m.y then
+					externals[#externals + 1] = { position = { x = m.x, y = m.y }, marker = m }
+				end
+			end
+		end
+	end
+	renderBearingIcons(externalPool, acquireExternal, externals, px, py, heading, width, fov, iconY,
+		function(icon, item)
+			local m = item.marker
+			local size = m.size or PC.db.options.compassLocationIconSize
+			icon:SetSize(size, size)
+			icon.bg:SetTexture(m.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+			local c = m.color
+			icon.bg:SetVertexColor(c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, 1)
+			icon.tooltipText = m.tooltip
+			-- showDistance: yards under the icon, like the focused quest's
+			-- distance. renderBearingIcons has already set icon.wfDist
+			-- (squared yards) before calling this.
+			if m.showDistance and icon.wfDist then
+				if not icon.distText then
+					icon.distText = icon:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+					icon.distText:SetPoint("TOP", icon, "BOTTOM", 0, -1)
+					icon.distText:SetTextColor(1, 1, 1)
+				end
+				icon.distText:SetText(string.format("%d yd", math.floor(math.sqrt(icon.wfDist) + 0.5)))
+				icon.distText:Show()
+			elseif icon.distText then
+				icon.distText:Hide()
+			end
+		end, mapWidth, mapHeight)
 
 	-- Live party member positions -- shown at ALL times regardless of zone or
 	-- distance. Same-zone members get a precise bearing; a member in a
