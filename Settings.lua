@@ -69,6 +69,14 @@ local MAP_OPTIONS = {
 		help = "Shows a pin for your own corpse on the world map while you're a ghost." },
 }
 
+local TRACKER_OPTIONS = {
+	{ key = "sortQuestsByDistance", label = "Sort tracked quests by distance when entering a zone",
+		help = "When you arrive in a new zone, the quest tracker on the right re-sorts itself nearest first. "
+			.. "On a flight path it waits until you land, and in combat until the fight is over. Quests the game "
+			.. "gives no location for go to the bottom. The circle-arrow button on the tracker sorts it any time, "
+			.. "whether this is on or off." },
+}
+
 local COMPASS_COLORS = {
 	{ key = "centerLineColor", label = "Center line color" },
 	{ key = "tickColor", label = "Tick color" },
@@ -320,6 +328,14 @@ local function BuildPage(container, scrollTop)
 	for _, option in ipairs(MAP_SLIDERS) do
 		BuildSlider(content, option, 16, y)
 		y = y - ROW_SPACING * 2
+	end
+
+	y = y - 18
+	BuildSectionHeader(content, "Quest Tracker", 16, y)
+	y = y - 26
+	for _, option in ipairs(TRACKER_OPTIONS) do
+		checkboxes[#checkboxes + 1] = { option = option, box = BuildCheckbox(content, option, 16, y) }
+		y = y - ROW_SPACING
 	end
 
 	content:SetHeight(-y + 16)

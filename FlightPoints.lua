@@ -332,6 +332,7 @@ local function showCopyableText(title, text)
 	debugWindow.edit:SetFocus()
 	debugWindow:Show()
 end
+PC.ShowCopyableText = showCopyableText -- shared with other files' debug dumps
 
 -- /wf flightcheck -- opens a copyable dump of exactly what
 -- C_TaxiMap.GetTaxiNodesForMap is handing back for your CURRENT zone,

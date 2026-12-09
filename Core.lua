@@ -32,6 +32,7 @@ local DEFAULTS = {
 		mapLocationIconSize = 18, -- pixels
 		compassLocationRadius = 300, -- yards -- compass-only; the map always shows the whole zone regardless of distance, same as every other marker
 		showQuests = true,
+		sortQuestsByDistance = true, -- re-sort the quest tracker nearest first on entering a zone
 		showPartyCompass = true,
 		showPartyMap = true,
 		showFlightPathsCompass = true,
@@ -193,6 +194,8 @@ local function printHelp()
 	print("  /wf locationscheck - print exactly what AH/bank/mailbox data exists for your current zone")
 	print("  /wf forgetmailbox  - forget the learned mailbox nearest you (opening a mailbox Wayfinder doesn't know learns it)")
 	print("  /wf corpsecheck    - print exactly what's tracked for your own corpse's location")
+	print("  /wf sort           - sort the quest tracker nearest first, right now")
+	print("  /wf sorttest       - test window: tracked quests and their distances (\"/wf sorttest do\" sorts once)")
 end
 
 local function toggleOption(key, label)
@@ -289,6 +292,12 @@ SlashCmdList.WAYFINDER = function(msg)
 		if PC.Locations then PC.Locations.ForgetNearest("Mailbox", "mailbox") end
 	elseif cmd == "corpsecheck" then
 		if PC.Corpse then PC.Corpse.Debug() end
+	elseif cmd == "sort" then
+		if PC.Quests and PC.Quests.SortTracker and not PC.Quests.SortTracker() and InCombatLockdown() then
+			print("|cff33ff99Wayfinder|r in combat - the quest tracker will sort when the fight ends.")
+		end
+	elseif cmd == "sorttest" then
+		if PC.SortTest then PC.SortTest.Run((rest:lower() == "native" and "native") or rest:lower() == "do") end
 	else
 		printHelp()
 	end
