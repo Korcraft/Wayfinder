@@ -739,3 +739,107 @@ function MapPins.Init()
 		end
 	end)
 end
+
+-- ---------------------------------------------------------------------------
+-- Waypoints on the minimap: same icons and colors as the world map, for the
+-- map you're standing on. One past the edge sits on the rim, dimmed, in its
+-- direction. Follows Rotate Minimap and the zoom level (minimap diameter in
+-- yards per zoom, indoors and outdoors: the standard figures map addons use;
+-- the same code draws Bookworm's minimap pins).
+-- ---------------------------------------------------------------------------
+local MINIMAP_YARDS = {
+	indoor = { [0] = 300, 240, 180, 120, 80, 50 },
+	outdoor = { [0] = 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 },
+}
+local miniPins = {}
+
+local function makeMiniPin()
+	local pin = CreateFrame("Frame", nil, Minimap)
+	pin:SetFrameLevel(Minimap:GetFrameLevel() + 5)
+	pin.bg = pin:CreateTexture(nil, "OVERLAY")
+	pin.bg:SetAllPoints()
+	pin:EnableMouse(true)
+	pin:SetScript("OnEnter", function(self)
+		if not self.tooltipTitle then return end
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(self.tooltipTitle, 1, 1, 1)
+		GameTooltip:Show()
+	end)
+	pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	return pin
+end
+
+local function hideMiniFrom(i)
+	for j = i, #miniPins do miniPins[j]:Hide() end
+end
+
+function MapPins.UpdateMinimap()
+	if not (PC.db.options.showWaypointsMinimap and Minimap and Minimap:IsShown()) then return hideMiniFrom(1) end
+	local uiMapID = C_Map.GetBestMapForUnit("player")
+	local pos = uiMapID and C_Map.GetPlayerMapPosition(uiMapID, "player")
+	if not pos then return hideMiniFrom(1) end
+	local px, py = pos:GetXY()
+	local ok, w, h = pcall(C_Map.GetMapWorldSize, uiMapID)
+	if not (ok and w and h and w > 0 and h > 0) then return hideMiniFrom(1) end
+
+	local zoom = Minimap:GetZoom() or 0
+	local indoors = _G.IsIndoors and _G.IsIndoors()
+	local yardsAcross = (indoors and MINIMAP_YARDS.indoor or MINIMAP_YARDS.outdoor)[zoom] or 400
+	local radius = Minimap:GetWidth() / 2
+	local pixPerYard = radius / (yardsAcross / 2)
+	local facing = 0
+	if GetCVar("rotateMinimap") == "1" and GetPlayerFacing then
+		local f = GetPlayerFacing()
+		if type(f) == "number" and not (_G.issecretvalue and _G.issecretvalue(f)) then facing = f end
+	end
+	local cosF, sinF = math.cos(facing), math.sin(facing)
+
+	local used = 0
+	for _, wp in ipairs(PC.Waypoints.GetAll()) do
+		if wp.uiMapID == uiMapID and wp.position then
+			used = used + 1
+			local pin = miniPins[used] or makeMiniPin()
+			miniPins[used] = pin
+			local sz = math.max(12, math.floor(PC.Waypoints.MapIconSize() * 0.8 + 0.5))
+			pin:SetSize(sz, sz)
+			local c = (wp.kind == "P") and PC.Waypoints.PERMANENT_COLOR or PC.Waypoints.colorForIndex(wp.colorIndex or 1)
+			pin.bg:SetTexture(wp.kind == "P" and WAYPOINT_TEXTURE_PERMANENT or WAYPOINT_TEXTURE_TEMP)
+			pin.bg:SetVertexColor(c[1], c[2], c[3], 1)
+			pin.tooltipTitle = PC.Waypoints.TooltipLabel(wp)
+			-- yards from you: +x east, +y south; turned with a rotating minimap
+			local dx = (wp.position.x - px) * w
+			local dy = (wp.position.y - py) * h
+			local sx = dx * cosF - dy * sinF
+			local sy = dx * sinF + dy * cosF
+			local ox, oy = sx * pixPerYard, -sy * pixPerYard
+			local dist = math.sqrt(ox * ox + oy * oy)
+			local edge = radius - sz / 2
+			if dist > edge then
+				ox, oy = ox / dist * edge, oy / dist * edge
+				pin:SetAlpha(0.6)
+			else
+				pin:SetAlpha(1)
+			end
+			pin:ClearAllPoints()
+			pin:SetPoint("CENTER", Minimap, "CENTER", ox, oy)
+			pin:Show()
+		end
+	end
+	hideMiniFrom(used + 1)
+end
+
+do
+	local warned = false
+	local ticker = CreateFrame("Frame")
+	ticker:SetScript("OnUpdate", function(self, elapsed)
+		self.t = (self.t or 0) + elapsed
+		if self.t < 0.05 then return end
+		self.t = 0
+		if not PC.db then return end
+		local ok, err = pcall(MapPins.UpdateMinimap)
+		if not ok and not warned then
+			warned = true
+			print("|cffff4444Wayfinder|r minimap waypoint error (won't repeat): " .. tostring(err))
+		end
+	end)
+end

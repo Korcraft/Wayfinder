@@ -49,6 +49,9 @@ local COMPASS_OPTIONS = {
 }
 
 local MAP_OPTIONS = {
+	{ key = "showWaypointsMinimap", label = "Show waypoints on the minimap",
+		help = "Shows waypoints in the zone you're in on the minimap too. One that's off the edge sits on the rim, dimmed, "
+			.. "pointing the way." },
 	{ key = "showPartyMap", label = "Show party members",
 		help = "Shows party members as pins on the world map." },
 	{ key = "mapPartyIconDots", label = "Use class-color dots instead of portraits",

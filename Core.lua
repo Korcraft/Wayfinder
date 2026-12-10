@@ -35,6 +35,7 @@ local DEFAULTS = {
 		sortQuestsByDistance = true, -- re-sort the quest tracker nearest first on entering a zone
 		showPartyCompass = true,
 		showPartyMap = true,
+		showWaypointsMinimap = true, -- your and your party's waypoints on the minimap
 		showFlightPathsCompass = true,
 		showFlightPathsMap = true,
 		showAuctioneerCompass = true,
