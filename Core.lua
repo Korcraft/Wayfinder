@@ -8,7 +8,7 @@ PC.PREFIX = "PCOMPASS1" -- addon message prefix, must be <= 16 chars, same on ev
 
 -- Default saved-variable shape. Each module reads/writes WayfinderDB directly.
 local DEFAULTS = {
-	waypoints = {},   -- [playerFullName] = { [id] = { id, name, colorIndex, uiMapID, position={x,y}, kind, expires, mine } }
+	waypoints = {},   -- [playerFullName] = { [id] = { id, name, colorIndex, class, uiMapID, position={x,y}, kind, expires, mine } }
 	flightPointsFound = {}, -- [playerFullName] = { [lowercase flight point name] = true } -- per-character, see FlightPoints.lua
 	options = {
 		compassEnabled = true,

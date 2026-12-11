@@ -36,8 +36,11 @@ end
 -- Small pipe-delimited wire format. Keep it simple and dependency-free
 -- rather than pulling in a serialization library for a handful of fields.
 --
--- WPADD|id|uiMapID|x|y|colorIndex|kind|remaining|name
+-- WPADD|id|uiMapID|x|y|colorIndex|kind|remaining|name|class
 --   A waypoint added or updated. kind is "P" (permanent) or "T" (temporary).
+--   class is the sender's class token (HUNTER, MAGE...): temp waypoints
+--   show in their owner's class color. It goes last so older Wayfinders,
+--   which stop reading at name, still understand the message.
 --   colorIndex picks from Waypoints.COLOR_SEQUENCE -- sent across so a party
 --   member's waypoint renders in the SAME color on your screen as on theirs.
 --   `remaining` is seconds-left, only meaningful for "T", and is a RELATIVE
@@ -65,9 +68,9 @@ function Comm.BroadcastWaypointAdd(entry)
 	if entry.kind == "T" and entry.expires then
 		remaining = math.max(0, entry.expires - time())
 	end
-	local msg = string.format("WPADD|%s|%d|%.5f|%.5f|%d|%s|%.1f|%s",
+	local msg = string.format("WPADD|%s|%d|%.5f|%.5f|%d|%s|%.1f|%s|%s",
 		entry.id, entry.uiMapID, entry.position.x, entry.position.y,
-		entry.colorIndex, entry.kind, remaining, escapeField(entry.name))
+		entry.colorIndex, entry.kind, remaining, escapeField(entry.name), entry.class or "")
 	C_ChatInfo.SendAddonMessage(PC.PREFIX, msg, channel)
 end
 
@@ -103,9 +106,10 @@ commFrame:SetScript("OnEvent", function(_, event, prefix, text, _channel, sender
 		local id = parts[2]
 		local uiMapID, x, y, colorIndex = tonumber(parts[3]), tonumber(parts[4]), tonumber(parts[5]), tonumber(parts[6])
 		local wpKind, remaining, name = parts[7], tonumber(parts[8]), parts[9]
+		local class = (parts[10] and parts[10] ~= "") and parts[10] or nil
 		if id and uiMapID and x and y and colorIndex then
 			PC.Waypoints.ReceiveAdd(who, {
-				id = id, name = name or "?", colorIndex = colorIndex, uiMapID = uiMapID,
+				id = id, name = name or "?", colorIndex = colorIndex, uiMapID = uiMapID, class = class,
 				position = { x = x, y = y }, kind = wpKind,
 				expires = (wpKind == "T") and (time() + (remaining or 0)) or nil,
 				mine = false,

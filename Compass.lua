@@ -656,14 +656,12 @@ local function updateCompass()
 	-- instead of dead-center, the icon row needs to sit a bit lower to
 	-- clear them without overlapping -- see the letter anchor's comment.
 	renderBearingIcons(wpPool, acquireWp, activeWaypoints, px, py, heading, width, fov, iconY, function(icon, item)
-		-- Permanent waypoints are always white; temp ones round-robin
-		-- through COLOR_SEQUENCE (1st = light blue, 2nd = green, ...) so
-		-- you can tell which one's which at a glance -- see Waypoints.lua
-		-- for why the two colors never overlap. Both kinds render at the
+		-- Permanent waypoints are always white; temp ones are their owner's
+		-- class color (see Waypoints.ColorFor). Both kinds render at the
 		-- same size now (adjustable via the small/medium/large setting --
 		-- see Waypoints.CompassIconSize). Icons are reused across both kinds over
 		-- time, so size/texture/color have to be set fresh each render.
-		local c = (item.kind == "P") and PC.Waypoints.PERMANENT_COLOR or PC.Waypoints.colorForIndex(item.colorIndex or 1)
+		local c = PC.Waypoints.ColorFor(item)
 		local sz = PC.Waypoints.CompassIconSize()
 		icon:SetSize(sz, sz)
 		icon.bg:SetTexture(item.kind == "P" and WAYPOINT_TEXTURE_PERMANENT or WAYPOINT_TEXTURE_TEMP)

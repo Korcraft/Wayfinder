@@ -21,6 +21,9 @@ local TEMP_DURATION = 15 * 60 -- seconds
 -- colored -- a fixed color means "permanent" at a glance.
 Waypoints.PERMANENT_COLOR = { 1.0, 1.0, 1.0 }
 
+-- Fallback only: temp waypoints now show in their owner's class color
+-- (see Waypoints.ColorFor). This sequence is used just for waypoints from
+-- an older Wayfinder that sends no class.
 -- Each TEMPORARY waypoint YOU create gets the next color in this list
 -- (wrapping around past the end), so the first one is light blue, the
 -- second green, etc. -- lets you tell "which one to run toward" apart on
@@ -147,6 +150,7 @@ function Waypoints.AddAt(uiMapID, position, name, iconNum, isTemp)
 	local id = genId()
 	local entry = {
 		id = id, name = name, colorIndex = colorIndex, uiMapID = uiMapID, position = position,
+		class = select(2, UnitClass("player")),
 		kind = isTemp and "T" or "P",
 		-- time() (real wall-clock Unix time), NOT GetTime() (process uptime
 		-- -- resets to ~0 on a full client restart, which would silently
@@ -164,6 +168,20 @@ function Waypoints.AddAt(uiMapID, position, name, iconNum, isTemp)
 end
 
 Waypoints.colorForIndex = colorForIndex
+
+-- The color a waypoint is drawn in: permanent ones are white; temp ones are
+-- their owner's class color, so you can tell whose is whose at a glance.
+-- The class travels with the waypoint (see Comm.lua's WPADD). Waypoints
+-- from an older Wayfinder carry no class, so those (and any class the game
+-- has no color for) fall back to the old color sequence.
+function Waypoints.ColorFor(wp)
+	if wp.kind == "P" then return Waypoints.PERMANENT_COLOR end
+	local token = wp.class
+	if not token and wp.mine then token = select(2, UnitClass("player")) end
+	local cc = token and RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+	if cc then return { cc.r, cc.g, cc.b } end
+	return colorForIndex(wp.colorIndex or 1)
+end
 
 -- Adds a new waypoint at your current position. isTemp = true makes it
 -- auto-expire after ~15 minutes AND shares it with your party, with no
@@ -342,7 +360,7 @@ function Waypoints.GetAll()
 				entries[id] = nil -- safe: clearing an existing key mid-pairs() traversal
 			else
 				list[#list + 1] = {
-					owner = owner, id = entry.id, name = entry.name, colorIndex = entry.colorIndex,
+					owner = owner, id = entry.id, name = entry.name, colorIndex = entry.colorIndex, class = entry.class,
 					uiMapID = entry.uiMapID, position = entry.position,
 					kind = entry.kind, expires = entry.expires, mine = entry.mine,
 				}
