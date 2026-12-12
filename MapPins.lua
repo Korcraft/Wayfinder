@@ -763,9 +763,22 @@ local function makeMiniPin()
 		if not self.tooltipTitle then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(self.tooltipTitle, 1, 1, 1)
+		if self.wp and self.wp.mine then GameTooltip:AddLine("Shift+click to remove", 0.6, 0.6, 0.6) end
 		GameTooltip:Show()
 	end)
 	pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- Shift+click one of your own waypoints to remove it, same as on the world
+	-- map (a permanent one asks first). Party members' can't be removed.
+	pin:SetScript("OnMouseUp", function(self, button)
+		local wp = self.wp
+		if button ~= "LeftButton" or not IsShiftKeyDown() or not (wp and wp.mine) then return end
+		GameTooltip:Hide()
+		if wp.kind == "P" then
+			StaticPopup_Show("WAYFINDER_DELETE_PERMANENT", wp.name, nil, wp.id)
+		else
+			PC.Waypoints.RemoveByID(wp.id)
+		end
+	end)
 	return pin
 end
 
@@ -806,6 +819,7 @@ function MapPins.UpdateMinimap()
 			pin.bg:SetTexture(wp.kind == "P" and WAYPOINT_TEXTURE_PERMANENT or WAYPOINT_TEXTURE_TEMP)
 			pin.bg:SetVertexColor(c[1], c[2], c[3], 1)
 			pin.tooltipTitle = PC.Waypoints.TooltipLabel(wp)
+			pin.wp = wp
 			-- yards from you: +x east, +y south; turned with a rotating minimap
 			local dx = (wp.position.x - px) * w
 			local dy = (wp.position.y - py) * h
