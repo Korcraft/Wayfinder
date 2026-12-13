@@ -10,6 +10,7 @@ PC.PREFIX = "PCOMPASS1" -- addon message prefix, must be <= 16 chars, same on ev
 local DEFAULTS = {
 	waypoints = {},   -- [playerFullName] = { [id] = { id, name, colorIndex, class, uiMapID, position={x,y}, kind, expires, mine } }
 	flightPointsFound = {}, -- [playerFullName] = { [lowercase flight point name] = true } -- per-character, see FlightPoints.lua
+	connections = {}, -- [their account ID] = { status = "on"|"out"|"in"|"removed", name, class, chars = { [charKey] = "First Surname" } } -- see PartyTracker.lua
 	options = {
 		compassEnabled = true,
 		compassWidth = 420,
@@ -53,6 +54,15 @@ local DEFAULTS = {
 		showPOI = true,
 		compassPartyIconDots = false, -- false = real portraits, true = flat class-color dots
 		mapPartyIconDots = false,
+		-- Favorites: people outside your party who share locations with you
+		-- (see PartyTracker.lua). Shown on the map always, on the compass
+		-- only in the same zone, with their own size and icon style.
+		showFavoritesCompass = true,
+		showFavoritesMap = true,
+		compassFavIconSize = 24,
+		mapFavIconSize = 24,
+		compassFavIconDots = false, -- false = class icons, true = class-color dots
+		mapFavIconDots = false,
 		centerLineColor = { 1.0, 1.0, 1.0 }, -- the "straight ahead" line in the middle of the compass HUD
 		tickColor = { 1.0, 1.0, 1.0 }, -- the minor/major degree ticks
 		letterColor = { 1.0, 1.0, 1.0 }, -- the N/NE/E/... cardinal letters
@@ -159,6 +169,7 @@ eventFrame:SetScript("OnEvent", function(_, event, addonName)
 		-- running, so they add no risk or noise right now.
 		if PC.Waypoints and PC.Waypoints.Init then PC.Waypoints.Init() end
 		if PC.PartyTracker and PC.PartyTracker.Init then PC.PartyTracker.Init() end
+		if PC.Favorites and PC.Favorites.Init then PC.Favorites.Init() end
 		if PC.Quests and PC.Quests.Init then PC.Quests.Init() end
 		if PC.FlightPoints and PC.FlightPoints.Init then PC.FlightPoints.Init() end
 		if PC.Locations and PC.Locations.Init then PC.Locations.Init() end
@@ -185,6 +196,11 @@ local function printHelp()
 	print("  /wf wp clear                  - remove ALL of your own waypoints at once (clears test clutter)")
 	print("  /wf wp wipeall                - nuke EVERY waypoint, including any received from party (full reset)")
 	print("  /wf wp list  (or /wf list)    - list every active waypoint, yours and your party's")
+	print("  /wf fav <first surname> - add someone outside your party to Wayfinder; you see each other once they accept (or right-click them > Add to Wayfinder)")
+	print("  /wf fav             - same, for your current target")
+	print("  /wf fav remove <first surname> - remove your Wayfinder connection with them")
+	print("  /wf fav list        - your Wayfinder connections")
+	print("  /wf favtest         - test window: connection status and recent messages")
 	print("  /wf settings       - open the Wayfinder settings window (also under Options > AddOns)")
 	print("  /wf compass        - toggle the HUD compass")
 	print("  /wf quests         - toggle showing quest objectives")
@@ -278,6 +294,37 @@ SlashCmdList.WAYFINDER = function(msg)
 			print("|cffff4444Wayfinder|r usage: /wf color <category> <r> <g> <b>  (0-255 each)")
 			print("      categories: waypointmine, waypointother, party, quest, flight, poi")
 		end
+	elseif cmd == "fav" or cmd == "favorite" or cmd == "favourite" then
+		local sub, arg = rest:match("^(%S*)%s*(.*)$")
+		local lsub = (sub or ""):lower()
+		if lsub == "remove" or lsub == "delete" then
+			local key = PC.Favorites.FindKey(arg)
+			if key then
+				PC.Favorites.Remove(key)
+			else
+				print("|cffff4444Wayfinder|r you have no Wayfinder connection with \"" .. arg .. "\".")
+			end
+		elseif lsub == "list" then
+			local entries = PC.Favorites.List()
+			if #entries == 0 then print("|cff33ff99Wayfinder|r you have no Wayfinder connections yet.") end
+			for _, e in ipairs(entries) do
+				local state = (e.status == "out" and "waiting for an answer") or (e.status == "in" and "wants to add you to Wayfinder")
+					or (e.online and ("online" .. (e.where and (", " .. e.where) or ""))) or "offline"
+				print("  " .. e.display .. " - " .. state)
+			end
+		elseif rest == "" then
+			if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
+				local name, realm = UnitName("target")
+				PC.Favorites.Request((realm and realm ~= "") and (name .. "-" .. realm) or name)
+			else
+				print("|cffff4444Wayfinder|r target a player, or type /wf fav <name>.")
+			end
+		else
+			PC.Favorites.Request(rest)
+		end
+	elseif cmd == "favtest" then
+		local ok, err = pcall(PC.Favorites.Test)
+		if not ok then PC.ShowCopyableText("Wayfinder connections test - ERROR", tostring(err)) end
 	elseif cmd == "settings" then
 		if PC.Settings then PC.Settings.Open() end
 	elseif cmd == "facingcheck" then

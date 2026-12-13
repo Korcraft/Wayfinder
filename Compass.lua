@@ -303,6 +303,24 @@ local function makePartyPool()
 	end)
 end
 
+-- Favorites (people outside your party sharing locations -- see
+-- PartyTracker.lua): class icon or dot with a class-color ring, and a
+-- name tooltip. No unit to hand GameTooltip, unlike party members.
+local function makeFavPool()
+	return makePool(function()
+		local icon = CreateFrame("Frame", nil, strip)
+		icon:SetSize(16, 16)
+		icon.border = icon:CreateTexture(nil, "OVERLAY", nil, -1)
+		icon.border:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+		icon.bg = icon:CreateTexture(nil, "OVERLAY")
+		icon.bg:SetAllPoints()
+		icon:EnableMouse(true)
+		icon:SetScript("OnEnter", showIconTooltip)
+		icon:SetScript("OnLeave", hideIconTooltip)
+		return icon
+	end)
+end
+
 -- Quests get their own pool too -- a tracked quest needs a highlight square
 -- behind the icon (same bigger-square-behind-a-smaller-square trick as the
 -- party class-color ring, just square instead of circular since quest
@@ -379,6 +397,7 @@ end
 
 local wpPool, acquireWp = makeWaypointPool()
 local partyPool, acquireParty = makePartyPool()
+local favPool, acquireFav = makeFavPool()
 local questPool, acquireQuest = makeQuestPool()
 local flightPool, acquireFlight = makeFlightPool()
 local auctioneerPool, acquireAuctioneer = makeLocationPool()
@@ -532,7 +551,7 @@ end
 -- game withholds heading or position (e.g. inside dungeons), so icons from
 -- the outside world can't stay frozen on the HUD at meaningless bearings.
 local ALL_ICON_POOLS = {
-	wpPool, partyPool, questPool, flightPool, auctioneerPool,
+	wpPool, partyPool, favPool, questPool, flightPool, auctioneerPool,
 	bankPool, mailboxPool, innkeeperPool, corpsePool, externalPool, poiPool, pingPool,
 }
 local function hideAllIcons()
@@ -548,7 +567,7 @@ end
 -- LAYER_ORDER; within one type the nearer icon is on top. Frame levels are
 -- set fresh every update, so the order follows you as you move.
 local LAYER_ORDER = { -- top first
-	wpPool, corpsePool, questPool, partyPool, flightPool,
+	wpPool, corpsePool, questPool, partyPool, favPool, flightPool,
 	auctioneerPool, bankPool, mailboxPool, innkeeperPool, externalPool, poiPool, pingPool,
 }
 local LEVELS_PER_TYPE = 50 -- room for that many icons of one type
@@ -1069,6 +1088,26 @@ local function updateCompass()
 		for i = partyShown + 1, #partyPool do partyPool[i]:Hide() end
 	else
 		for i = 1, #partyPool do partyPool[i]:Hide() end
+	end
+
+	-- Favorites outside your party: compass only when they're in your zone
+	-- (the map shows them anywhere). Their own size and icon style.
+	if PC.db.options.showFavoritesCompass and PC.Favorites then
+		local items = {}
+		for _, f in ipairs(throttled("favorites", PC.Favorites.GetLive)) do
+			if f.uiMapID and PC.Favorites.SameZone(f.uiMapID, uiMapID) then
+				local fx, fy = PC.Favorites.PositionOn(f, uiMapID)
+				if fx then items[#items + 1] = { position = { x = fx, y = fy }, fav = f } end
+			end
+		end
+		renderBearingIcons(favPool, acquireFav, items, px, py, heading, width, fov, iconY, function(icon, item)
+			local sz = PC.db.options.compassFavIconSize
+			icon:SetSize(sz, sz)
+			PC.Favorites.StyleIcon(icon.bg, icon.border, item.fav.class, PC.db.options.compassFavIconDots, 1, sz)
+			icon.tooltipText = item.fav.display .. string.format("\n|cffaaaaaa%d yd|r", math.floor(math.sqrt(icon.wfDist) + 0.5))
+		end, mapWidth, mapHeight)
+	else
+		for i = 1, #favPool do favPool[i]:Hide() end
 	end
 
 	layerIcons()

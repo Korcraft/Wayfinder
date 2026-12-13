@@ -522,6 +522,7 @@ function MapPins.Refresh()
 					pin.border:SetPoint("CENTER", pin, "CENTER")
 					pin.border:SetSize(pin:GetWidth() + 4, pin:GetHeight() + 4)
 					pin.border:SetVertexColor(c[1], c[2], c[3], 1)
+					pin.bg:SetTexCoord(0, 1, 0, 1) -- the pin may last have shown a favorite's class icon
 					local portraitOk = not PC.db.options.mapPartyIconDots and pcall(SetPortraitTexture, pin.bg, member.unit)
 					if portraitOk then
 						pin.bg:SetVertexColor(1, 1, 1, 1)
@@ -533,6 +534,22 @@ function MapPins.Refresh()
 						pin.bg:SetVertexColor(c[1], c[2], c[3], 1)
 					end
 				end
+			end
+		end
+	end
+	-- Favorites outside your party (see PartyTracker.lua): on whatever map
+	-- is open, as long as they're on it -- their zone, its continent... --
+	-- with their own size and icon style. Same pins as party members.
+	if PC.db.options.showFavoritesMap and PC.Favorites then
+		for _, f in ipairs(PC.Favorites.GetLive()) do
+			local x, y = PC.Favorites.PositionOn(f, shownMapID)
+			if x then
+				local pin = acquirePartyPin()
+				local sz = PC.db.options.mapFavIconSize
+				pin:SetSize(sz, sz)
+				placePin(pin, canvas, width, height, x, y)
+				pin.tooltipTitle = f.display
+				PC.Favorites.StyleIcon(pin.bg, pin.border, f.class, PC.db.options.mapFavIconDots, 1, sz)
 			end
 		end
 	end

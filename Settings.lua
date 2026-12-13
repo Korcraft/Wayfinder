@@ -24,6 +24,10 @@ local COMPASS_OPTIONS = {
 		help = "Shows party members as bearing icons on the compass." },
 	{ key = "compassPartyIconDots", label = "Use class-color dots instead of portraits",
 		help = "Shows party members as a flat class-color dot instead of their real portrait, on the compass." },
+	{ key = "showFavoritesCompass", label = "Show your connections outside your party (same zone only)",
+		help = "Shows your Wayfinder connections (see Connections at the bottom) on the compass, when they're in your zone and not in your party." },
+	{ key = "compassFavIconDots", label = "Connections: class-color dots instead of class icons",
+		help = "Shows connections as a flat class-color dot instead of their class icon, on the compass." },
 	{ key = "showQuests", label = "Show quest objectives",
 		help = "Shows a bearing icon for quests in your quest log whose objective is in your current zone. "
 			.. "Only quests Blizzard attached waypoint data to can show up -- some quests never will." },
@@ -56,6 +60,10 @@ local MAP_OPTIONS = {
 		help = "Shows party members as pins on the world map." },
 	{ key = "mapPartyIconDots", label = "Use class-color dots instead of portraits",
 		help = "Shows party members as a flat class-color dot instead of their real portrait, on the map." },
+	{ key = "showFavoritesMap", label = "Show your connections outside your party",
+		help = "Shows your Wayfinder connections (see Connections at the bottom) on the world map, on any map they're on." },
+	{ key = "mapFavIconDots", label = "Connections: class-color dots instead of class icons",
+		help = "Shows connections as a flat class-color dot instead of their class icon, on the map." },
 	{ key = "showFlightPathsMap", label = "Show flight points",
 		help = "Shows flight points in your current zone on the world map -- grey boot = already discovered, "
 			.. "green boot = not yet discovered." },
@@ -92,6 +100,7 @@ local COMPASS_SLIDERS = {
 	{ key = "compassWidth", label = "Width", min = 250, max = 700, steps = 45, round = true },
 	{ key = "compassHeight", label = "Height", min = 48, max = 120, steps = 18, round = true },
 	{ key = "compassPartyIconSize", label = "Player icon size", min = 10, max = 48, steps = 38, round = true },
+	{ key = "compassFavIconSize", label = "Connection icon size (outside your party)", min = 10, max = 48, steps = 38, round = true },
 	{ key = "compassQuestIconSize", label = "Quest icon size", min = 10, max = 48, steps = 38, round = true },
 	{ key = "compassFlightIconSize", label = "Flight point icon size", min = 10, max = 40, steps = 30, round = true },
 	{ key = "compassLocationIconSize", label = "Auction house/bank/mailbox/innkeeper icon size", min = 10, max = 40, steps = 30, round = true },
@@ -111,6 +120,7 @@ local DYNAMIC_ICON_SLIDERS = {
 
 local MAP_SLIDERS = {
 	{ key = "mapPartyIconSize", label = "Player icon size", min = 10, max = 48, steps = 38, round = true },
+	{ key = "mapFavIconSize", label = "Connection icon size (outside your party)", min = 10, max = 48, steps = 38, round = true },
 	{ key = "mapFlightIconSize", label = "Flight point icon size", min = 10, max = 40, steps = 30, round = true },
 	{ key = "mapLocationIconSize", label = "Auction house/bank/mailbox/innkeeper icon size", min = 10, max = 40, steps = 30, round = true },
 	{ key = "mapIconSize", label = "Waypoint icon size", min = 10, max = 40, steps = 30, round = true },
@@ -272,11 +282,123 @@ end
 -- Built twice, like Shady Business's settings: into the standalone window
 -- (/wf settings) and into Options > AddOns > Wayfinder. Both copies re-read
 -- every setting when shown, so they never disagree.
+-- ---------------------------------------------------------------------------
+-- Favorites: people outside your party you share locations with (see
+-- PartyTracker.lua). The list grows and shrinks, so it's the last section
+-- and sets the page height itself. One copy per built page.
+-- ---------------------------------------------------------------------------
+local favSections = {}
+local FAV_ROW = 26
+
+local function favStatusText(e)
+	if e.status == "out" then return "|cffaaaaaawaiting for their answer|r" end
+	if e.status == "in" then return "|cffffd100wants to add you to Wayfinder|r" end
+	if not e.online then return "|cff888888offline|r" end
+	if e.inGroup then return "|cff88ccffin your party|r" end
+	return "|cff66ff66online|r" .. (e.where and ("|cffaaaaaa - " .. e.where .. "|r") or "")
+end
+
+local function refreshFavSection(sec)
+	local entries = PC.Favorites and PC.Favorites.List() or {}
+	for i, e in ipairs(entries) do
+		local row = sec.rows[i]
+		if not row then
+			row = CreateFrame("Frame", nil, sec.content)
+			row:SetSize(440, FAV_ROW - 2)
+			row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			row.text:SetPoint("LEFT", 4, 0)
+			row.text:SetPoint("RIGHT", -160, 0)
+			row.text:SetJustifyH("LEFT")
+			row.remove = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+			row.remove:SetSize(74, 22)
+			row.remove:SetPoint("RIGHT", 0, 0)
+			row.remove:SetScript("OnClick", function(self) PC.Favorites.Remove(self.key) end)
+			row.accept = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+			row.accept:SetSize(74, 22)
+			row.accept:SetPoint("RIGHT", row.remove, "LEFT", -4, 0)
+			row.accept:SetText("Accept")
+			row.accept:SetScript("OnClick", function(self) PC.Favorites.Accept(self.key) end)
+			sec.rows[i] = row
+		end
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", sec.content, "TOPLEFT", 16, sec.top - (i - 1) * FAV_ROW)
+		local c = PC.Favorites.ClassColor(e.class)
+		row.text:SetText(string.format("|cff%02x%02x%02x%s|r  %s", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), e.display, favStatusText(e)))
+		row.remove:SetText(e.status == "in" and "Decline" or (e.status == "out" and "Cancel" or "Remove"))
+		row.remove.key = e.key
+		row.accept.key = e.key
+		row.accept:SetShown(e.status == "in")
+		row:Show()
+	end
+	for i = #entries + 1, #sec.rows do sec.rows[i]:Hide() end
+	sec.empty:SetShown(#entries == 0)
+	sec.content:SetHeight(-sec.top + math.max(1, #entries) * FAV_ROW + 16)
+end
+
+function ModuleSettings.RefreshFavorites()
+	for _, sec in ipairs(favSections) do refreshFavSection(sec) end
+end
+
+local function BuildFavoritesSection(content, y)
+	BuildSectionHeader(content, "Connections", 16, y)
+	y = y - 26
+	local help = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	help:SetPoint("TOPLEFT", 16, y)
+	help:SetWidth(440)
+	help:SetJustifyH("LEFT")
+	help:SetText("Connect with people outside your party. Right-click a player and pick Add to Wayfinder, "
+		.. "or type a name below. It works both ways: once they accept, you see each other on the map anywhere, "
+		.. "and on the compass when you're in the same zone. They need Wayfinder, and to be your faction "
+		.. "on your ruleset (Normal, PvP, RP...). Different layers are fine. A connection covers your whole "
+		.. "account: all your characters and all of theirs, whichever is online.")
+	y = y - 72
+
+	local box = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
+	box:SetSize(200, 22)
+	box:SetPoint("TOPLEFT", 24, y)
+	box:SetAutoFocus(false)
+	local ask = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+	ask:SetSize(80, 22)
+	ask:SetPoint("LEFT", box, "RIGHT", 8, 0)
+	ask:SetText("Add")
+	local function doAsk()
+		local name = box:GetText():trim()
+		if name ~= "" then PC.Favorites.Request(name) end
+		box:SetText("")
+		box:ClearFocus()
+	end
+	ask:SetScript("OnClick", doAsk)
+	box:SetScript("OnEnterPressed", doAsk)
+	box:SetScript("OnEscapePressed", box.ClearFocus)
+	local hint = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	hint:SetPoint("LEFT", ask, "RIGHT", 8, 0)
+	hint:SetText("First name and surname")
+	y = y - 34
+
+	local sec = { content = content, top = y, rows = {} }
+	sec.empty = content:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+	sec.empty:SetPoint("TOPLEFT", 20, y - 4)
+	sec.empty:SetText("Nobody yet.")
+	favSections[#favSections + 1] = sec
+	refreshFavSection(sec)
+
+	-- Online/offline and zones change on their own: refresh while visible.
+	local elapsed = 0
+	content:HookScript("OnUpdate", function(_, dt)
+		elapsed = elapsed + dt
+		if elapsed >= 2 then
+			elapsed = 0
+			refreshFavSection(sec)
+		end
+	end)
+end
+
 local function syncAll()
 	for _, entry in ipairs(checkboxes) do entry.box:SetChecked(GetValue(entry.option)) end
 	for _, applyCurrent in ipairs(colorSwatches) do applyCurrent() end
 	for _, applyCurrentSlider in ipairs(sliderSyncs) do applyCurrentSlider() end
 	updateDynamicIconSlidersEnabled()
+	ModuleSettings.RefreshFavorites()
 end
 
 local function BuildPage(container, scrollTop)
@@ -341,7 +463,8 @@ local function BuildPage(container, scrollTop)
 		y = y - ROW_SPACING
 	end
 
-	content:SetHeight(-y + 16)
+	y = y - 18
+	BuildFavoritesSection(content, y)
 	container:HookScript("OnShow", syncAll)
 end
 

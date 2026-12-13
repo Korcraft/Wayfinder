@@ -25,6 +25,10 @@ Mark a spot on the world map and it's automatically shared with your party:
 
 Waypoints show on both the world map and the compass HUD, for you and everyone in your party.
 
+## Connections
+
+See friends outside your party. Right-click a player and pick **Add to Wayfinder** (or `/wf fav First Surname`). When they accept, you're connected both ways: you see each other on the world map wherever they are, and on the compass when you're in the same zone. A connection covers your whole account, so all your characters and all of theirs, whichever one is online. Both players need Wayfinder, the same faction and the same ruleset; different layers are fine. Manage connections in the Connections section of the settings.
+
 ## Pings
 
 Quick, MOBA-style "look here" markers — `/wf ping` flashes a marker at your current position for your party to see for a few seconds, then it's gone. Nothing is saved.
@@ -45,6 +49,9 @@ A full settings panel under **Options > AddOns > Wayfinder**, with independent C
 /wf wp clear       - remove all of your own waypoints
 /wf wp wipeall     - remove every waypoint, including ones received from party
 /wf list           - list every active waypoint, yours and your party's
+/wf fav <name>     - add someone to Wayfinder (or /wf fav with them targeted)
+/wf fav remove <name> - remove a Wayfinder connection
+/wf fav list       - list your connections
 ```
 
 A few `/wf ...check` commands print diagnostic info for quests/flight points/locations/your corpse if something doesn't seem to be showing up right.
