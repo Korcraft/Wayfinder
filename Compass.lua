@@ -599,6 +599,33 @@ local function showNoHeading()
 	if noHeadingText then noHeadingText:Show() end
 end
 
+-- Connections outside your party: compass only when they're in your zone
+-- (the map shows them anywhere). Their own size and icon style.
+-- UPVALUE LIMIT: Lua lets one function use at most 60 outside locals, and
+-- updateCompass is right at it (1.11.0's first build went over and the
+-- whole file failed to load: no compass at all). So new parts go in their
+-- own function like this one, reached through the Compass table, which
+-- updateCompass already uses.
+function Compass.RenderConnections(uiMapID, px, py, heading, width, fov, iconY, mapWidth, mapHeight)
+	if not (PC.db.options.showFavoritesCompass and PC.Favorites) then
+		for i = 1, #favPool do favPool[i]:Hide() end
+		return
+	end
+	local items = {}
+	for _, f in ipairs(throttled("favorites", PC.Favorites.GetLive)) do
+		if f.uiMapID and PC.Favorites.SameZone(f.uiMapID, uiMapID) then
+			local fx, fy = PC.Favorites.PositionOn(f, uiMapID)
+			if fx then items[#items + 1] = { position = { x = fx, y = fy }, fav = f } end
+		end
+	end
+	renderBearingIcons(favPool, acquireFav, items, px, py, heading, width, fov, iconY, function(icon, item)
+		local sz = PC.db.options.compassFavIconSize
+		icon:SetSize(sz, sz)
+		PC.Favorites.StyleIcon(icon.bg, icon.border, item.fav.class, PC.db.options.compassFavIconDots, 1, sz)
+		icon.tooltipText = item.fav.display .. string.format("\n|cffaaaaaa%d yd|r", math.floor(math.sqrt(icon.wfDist) + 0.5))
+	end, mapWidth, mapHeight)
+end
+
 local function updateCompass()
 	if not frame or not frame:IsShown() then return end
 	local width = PC.db.options.compassWidth
@@ -1090,25 +1117,8 @@ local function updateCompass()
 		for i = 1, #partyPool do partyPool[i]:Hide() end
 	end
 
-	-- Favorites outside your party: compass only when they're in your zone
-	-- (the map shows them anywhere). Their own size and icon style.
-	if PC.db.options.showFavoritesCompass and PC.Favorites then
-		local items = {}
-		for _, f in ipairs(throttled("favorites", PC.Favorites.GetLive)) do
-			if f.uiMapID and PC.Favorites.SameZone(f.uiMapID, uiMapID) then
-				local fx, fy = PC.Favorites.PositionOn(f, uiMapID)
-				if fx then items[#items + 1] = { position = { x = fx, y = fy }, fav = f } end
-			end
-		end
-		renderBearingIcons(favPool, acquireFav, items, px, py, heading, width, fov, iconY, function(icon, item)
-			local sz = PC.db.options.compassFavIconSize
-			icon:SetSize(sz, sz)
-			PC.Favorites.StyleIcon(icon.bg, icon.border, item.fav.class, PC.db.options.compassFavIconDots, 1, sz)
-			icon.tooltipText = item.fav.display .. string.format("\n|cffaaaaaa%d yd|r", math.floor(math.sqrt(icon.wfDist) + 0.5))
-		end, mapWidth, mapHeight)
-	else
-		for i = 1, #favPool do favPool[i]:Hide() end
-	end
+	-- Connections outside your party (see Compass.RenderConnections).
+	Compass.RenderConnections(uiMapID, px, py, heading, width, fov, iconY, mapWidth, mapHeight)
 
 	layerIcons()
 end
