@@ -724,19 +724,23 @@ local MENU_TAGS = {
 }
 Fav.menuTagsHooked = 0
 
-local function addMenuEntry(_, root, context)
-	if not (context and PC.db) then return end
+-- Every call is logged for /wf favtest, with the reason when nothing is added.
+local function addMenuEntry(tag, root, context)
+	local function skip(why) addLog("menu " .. tag .. ": skipped, " .. why) end
+	if not (context and PC.db) then return skip("no context") end
 	local name, unit = context.name, context.unit
-	if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then return end
+	if issecretvalue and issecretvalue(name) then return skip("name is secret") end
+	addLog("menu " .. tag .. ": name=" .. tostring(name) .. " server=" .. tostring(context.server) .. " unit=" .. tostring(unit))
+	if type(name) ~= "string" then return skip("no name") end
 	if unit then
 		local okP, isPlayer = pcall(UnitIsPlayer, unit)
-		if not (okP and isPlayer) then return end
-		if UnitIsUnit(unit, "player") then return end
+		if not (okP and isPlayer) then return skip("not a player") end
+		if UnitIsUnit(unit, "player") then return skip("yourself") end
 		local mine, theirs = UnitFactionGroup("player"), UnitFactionGroup(unit)
-		if theirs and mine and theirs ~= mine then return end
+		if theirs and mine and theirs ~= mine then return skip("other faction") end
 	end
 	local full = fullNameOf(name)
-	if not full or full:lower() == myFullName():lower() then return end
+	if not full or full:lower() == myFullName():lower() then return skip("yourself") end
 	local id, e = findByChar(full:lower())
 	local status = e and e.status
 	root:CreateDivider()
@@ -813,8 +817,24 @@ function Fav.Init()
 	if addFilter then pcall(addFilter, "CHAT_MSG_SYSTEM", chatFilter) end
 	if Menu and Menu.ModifyMenu then
 		for _, tag in ipairs(MENU_TAGS) do
-			if pcall(Menu.ModifyMenu, tag, addMenuEntry) then Fav.menuTagsHooked = Fav.menuTagsHooked + 1 end
+			local function onMenu(_, root, context)
+				local ok, err = pcall(addMenuEntry, tag, root, context)
+				if not ok then addLog("menu " .. tag .. " error: " .. tostring(err)) end
+			end
+			if pcall(Menu.ModifyMenu, tag, onMenu) then Fav.menuTagsHooked = Fav.menuTagsHooked + 1 end
 		end
+	end
+	-- Which menu the game really opens on a right-click (for /wf favtest).
+	-- hooksecurefunc only listens; it doesn't replace Blizzard's function.
+	if UnitPopup_OpenMenu then
+		hooksecurefunc("UnitPopup_OpenMenu", function(which, context)
+			addLog("game opened menu " .. tostring(which) .. " for " .. tostring(context and context.name))
+		end)
+	end
+	if UnitPopup_ShowMenu then
+		hooksecurefunc("UnitPopup_ShowMenu", function(_, which, unit, name)
+			addLog("game opened OLD-style menu " .. tostring(which) .. " for " .. tostring(name or unit))
+		end)
 	end
 	C_Timer.NewTicker(1, function()
 		local ok, err = pcall(tick)
@@ -833,6 +853,7 @@ function Fav.Test()
 			return table.concat(t, ", ")
 		end)(),
 		"Right-click menu API: " .. ((Menu and Menu.ModifyMenu) and ("yes, " .. Fav.menuTagsHooked .. " menus hooked") or "NOT on this client - use /wf fav <name>"),
+		"Menu functions: UnitPopup_OpenMenu=" .. tostring(UnitPopup_OpenMenu ~= nil) .. " UnitPopup_ShowMenu=" .. tostring(UnitPopup_ShowMenu ~= nil) .. " Menu=" .. tostring(Menu ~= nil),
 		"Class icons: " .. (CLASS_ICON_TCOORDS and "yes" or "no (dots only)"),
 		"Map conversion API: " .. ((C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos) and "yes" or "no"),
 		"",

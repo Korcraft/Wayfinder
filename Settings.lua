@@ -7,128 +7,198 @@
 -- ProfitCraft, Syndicator). The older InterfaceOptions_AddCategory is
 -- deprecated and intentionally not used here.
 --
--- Laid out as two fully independent sections, Compass and Map -- anything
--- that applies to both surfaces (showing party members, portraits vs.
--- class-color dots, icon sizes) has its own separate setting per surface,
--- not one shared toggle. See Core.lua's migrateSharedPartySettings for how
--- the old shared settings carry forward for anyone upgrading.
+-- Laid out as tabs. Every marker tab has the same shape: a Compass column
+-- on the left and a Map column on the right, then one block per kind of
+-- marker, each block's rows in the same order (Show, style, Icon size).
+-- When one side has no such setting, a grey note fills its place so the
+-- two columns stay lined up. Anything that applies to both surfaces has its
+-- own separate setting per surface, not one shared toggle (see Core.lua's
+-- migrateSharedPartySettings for how old shared settings carried forward).
 
 local PC = Wayfinder
 PC.Settings = PC.Settings or {}
 local ModuleSettings = PC.Settings
 
-local COMPASS_OPTIONS = {
-	{ key = "compassEnabled", label = "Show the compass HUD",
-		help = "Shows or hides the compass strip at the top of the screen." },
-	{ key = "showPartyCompass", label = "Show party members",
-		help = "Shows party members as bearing icons on the compass." },
-	{ key = "compassPartyIconDots", label = "Use class-color dots instead of portraits",
-		help = "Shows party members as a flat class-color dot instead of their real portrait, on the compass." },
-	{ key = "showFavoritesCompass", label = "Show your connections outside your party (same zone only)",
-		help = "Shows your Wayfinder connections (see Connections at the bottom) on the compass, when they're in your zone and not in your party." },
-	{ key = "compassFavIconDots", label = "Connections: class-color dots instead of class icons",
-		help = "Shows connections as a flat class-color dot instead of their class icon, on the compass." },
-	{ key = "showQuests", label = "Show quest objectives",
-		help = "Shows a bearing icon for quests in your quest log whose objective is in your current zone. "
-			.. "Only quests Blizzard attached waypoint data to can show up -- some quests never will." },
-	{ key = "showFlightPathsCompass", label = "Show flight points",
-		help = "Shows flight points in your current zone on the compass -- grey boot = already discovered, "
-			.. "green boot = not yet discovered." },
-	{ key = "showAuctioneerCompass", label = "Show auction houses",
-		help = "Shows the auction house on the compass, but only once you're within the location proximity "
-			.. "radius (see the slider below) -- unlike other markers, these are permanent fixtures in nearly "
-			.. "every zone, so showing them zone-wide would clutter the compass far more than quests/waypoints do." },
-	{ key = "showBankCompass", label = "Show banks",
-		help = "Shows the bank on the compass, same proximity-radius rule as the auction house." },
-	{ key = "showMailboxCompass", label = "Show mailboxes",
-		help = "Shows ONLY THE NEAREST mailbox on the compass once you're within the proximity radius -- some "
-			.. "cities have several mailboxes, so showing all of them would be worse clutter than any other marker." },
-	{ key = "showInnkeeperCompass", label = "Show innkeepers",
-		help = "Shows the innkeeper on the compass, same proximity-radius rule as the auction house." },
-	{ key = "showCorpseCompass", label = "Show your corpse",
-		help = "Shows a bearing icon pointing to your own corpse on the compass while you're a ghost." },
-	{ key = "dynamicIconsEnabled", label = "Dynamic icons",
-		help = "Icons shrink and fade the further they are from dead-center on the compass, down to the scale/fade "
-			.. "floors set by the two sliders below once an icon reaches the exact edge of the field of view." },
-}
+local function PercentText(value)
+	return string.format("%d%%", math.floor(value * 100 + 0.5))
+end
 
-local MAP_OPTIONS = {
-	{ key = "showWaypointsMinimap", label = "Show waypoints on the minimap",
-		help = "Shows waypoints in the zone you're in on the minimap too. One that's off the edge sits on the rim, dimmed, "
-			.. "pointing the way." },
-	{ key = "showPartyMap", label = "Show party members",
-		help = "Shows party members as pins on the world map." },
-	{ key = "mapPartyIconDots", label = "Use class-color dots instead of portraits",
-		help = "Shows party members as a flat class-color dot instead of their real portrait, on the map." },
-	{ key = "showFavoritesMap", label = "Show your connections outside your party",
-		help = "Shows your Wayfinder connections (see Connections at the bottom) on the world map, on any map they're on." },
-	{ key = "mapFavIconDots", label = "Connections: class-color dots instead of class icons",
-		help = "Shows connections as a flat class-color dot instead of their class icon, on the map." },
-	{ key = "showFlightPathsMap", label = "Show flight points",
-		help = "Shows flight points in your current zone on the world map -- grey boot = already discovered, "
-			.. "green boot = not yet discovered." },
-	{ key = "showAuctioneerMap", label = "Show auction houses",
-		help = "Shows the auction house in your current zone on the world map." },
-	{ key = "showBankMap", label = "Show banks",
-		help = "Shows the bank in your current zone on the world map." },
-	{ key = "showMailboxMap", label = "Show mailboxes",
-		help = "Shows every mailbox in your current zone on the world map -- unlike the compass, the map has "
-			.. "room to show all of them, not just the nearest." },
-	{ key = "showInnkeeperMap", label = "Show innkeepers",
-		help = "Shows the innkeeper in your current zone on the world map." },
-	{ key = "showCorpseMap", label = "Show your corpse",
-		help = "Shows a pin for your own corpse on the world map while you're a ghost." },
-}
+local function PixelText(value)
+	return string.format("%dpx", math.floor(value + 0.5))
+end
 
-local TRACKER_OPTIONS = {
-	{ key = "sortQuestsByDistance", label = "Sort tracked quests by distance when entering a zone",
-		help = "When you arrive in a new zone, the quest tracker on the right re-sorts itself nearest first. "
-			.. "On a flight path it waits until you land, and in combat until the fight is over. Quests the game "
-			.. "gives no location for go to the bottom. The circle-arrow button on the tracker sorts it any time, "
-			.. "whether this is on or off." },
-}
+local function YardText(value)
+	return string.format("%dy", math.floor(value + 0.5))
+end
 
-local COMPASS_COLORS = {
-	{ key = "centerLineColor", label = "Center line color" },
-	{ key = "tickColor", label = "Tick color" },
-	{ key = "letterColor", label = "Letter color" },
-	{ key = "hudColor", label = "HUD background color" },
-}
+-- Row helpers for the tab data below.
+local function check(key, label, help) return { kind = "check", key = key, label = label, help = help } end
+local function size(key, max) return { kind = "slider", key = key, label = "Icon size", min = 10, max = max, steps = max - 10, round = true } end
+local function note(text) return { kind = "note", text = text } end
 
-local COMPASS_SLIDERS = {
-	{ key = "hudOpacity", label = "Background opacity", min = 0, max = 1, steps = 20 },
-	{ key = "compassWidth", label = "Width", min = 250, max = 700, steps = 45, round = true },
-	{ key = "compassHeight", label = "Height", min = 48, max = 120, steps = 18, round = true },
-	{ key = "compassPartyIconSize", label = "Player icon size", min = 10, max = 48, steps = 38, round = true },
-	{ key = "compassFavIconSize", label = "Connection icon size (outside your party)", min = 10, max = 48, steps = 38, round = true },
-	{ key = "compassQuestIconSize", label = "Quest icon size", min = 10, max = 48, steps = 38, round = true },
-	{ key = "compassFlightIconSize", label = "Flight point icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "compassLocationIconSize", label = "Auction house/bank/mailbox/innkeeper icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "compassLocationRadius", label = "Auction house/bank/mailbox/innkeeper show distance", min = 50, max = 1000, steps = 38, round = true, format = YardText },
-	{ key = "compassIconSize", label = "Waypoint icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "compassCorpseIconSize", label = "Corpse icon size", min = 10, max = 40, steps = 30, round = true },
-}
-
--- Built inline right under the "Dynamic icons" checkbox (see BuildPage),
--- not in the generic COMPASS_SLIDERS list below -- these two only make
--- sense right next to the toggle that controls them, not buried at the
--- bottom of an unrelated slider block.
-local DYNAMIC_ICON_SLIDERS = {
-	{ key = "dynamicIconsScale", label = "Scale at edge of HUD", min = 0, max = 1, steps = 20 },
-	{ key = "dynamicIconsFade", label = "Fade at edge of HUD", min = 0, max = 1, steps = 20 },
-}
-
-local MAP_SLIDERS = {
-	{ key = "mapPartyIconSize", label = "Player icon size", min = 10, max = 48, steps = 38, round = true },
-	{ key = "mapFavIconSize", label = "Connection icon size (outside your party)", min = 10, max = 48, steps = 38, round = true },
-	{ key = "mapFlightIconSize", label = "Flight point icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "mapLocationIconSize", label = "Auction house/bank/mailbox/innkeeper icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "mapIconSize", label = "Waypoint icon size", min = 10, max = 40, steps = 30, round = true },
-	{ key = "mapCorpseIconSize", label = "Corpse icon size", min = 10, max = 40, steps = 30, round = true },
+local TABS = {
+	{
+		name = "Compass",
+		blocks = {
+			{ title = "Compass HUD", full = {
+				check("compassEnabled", "Show the compass HUD", "Shows or hides the compass strip at the top of the screen."),
+				{ kind = "slider", key = "compassWidth", label = "Width", min = 250, max = 700, steps = 45, round = true },
+				{ kind = "slider", key = "compassHeight", label = "Height", min = 48, max = 120, steps = 18, round = true },
+				{ kind = "slider", key = "hudOpacity", label = "Background opacity", min = 0, max = 1, steps = 20 },
+			} },
+			{ title = "Colors", full = {
+				{ kind = "color", key = "centerLineColor", label = "Center line" },
+				{ kind = "color", key = "tickColor", label = "Ticks" },
+				{ kind = "color", key = "letterColor", label = "Letters" },
+				{ kind = "color", key = "hudColor", label = "Background" },
+			} },
+			{ title = "Dynamic icons", full = {
+				check("dynamicIconsEnabled", "Dynamic icons",
+					"Icons shrink and fade the further they are from dead-center on the compass, down to the scale/fade "
+					.. "floors set by the two sliders below once an icon reaches the exact edge of the field of view."),
+				{ kind = "slider", key = "dynamicIconsScale", label = "Scale at edge of HUD", min = 0, max = 1, steps = 20, dynamic = true },
+				{ kind = "slider", key = "dynamicIconsFade", label = "Fade at edge of HUD", min = 0, max = 1, steps = 20, dynamic = true },
+			} },
+		},
+	},
+	{
+		name = "People",
+		columns = true,
+		blocks = {
+			{ title = "Party members",
+				compass = {
+					check("showPartyCompass", "Show", "Shows party members on the compass, in any zone."),
+					check("compassPartyIconDots", "Class-color dots instead of portraits",
+						"Shows party members as a flat class-color dot instead of their real portrait, on the compass."),
+					size("compassPartyIconSize", 48),
+				},
+				map = {
+					check("showPartyMap", "Show", "Shows party members as pins on the world map."),
+					check("mapPartyIconDots", "Class-color dots instead of portraits",
+						"Shows party members as a flat class-color dot instead of their real portrait, on the map."),
+					size("mapPartyIconSize", 48),
+				},
+			},
+			{ title = "Connections (outside your party)",
+				compass = {
+					check("showFavoritesCompass", "Show (same zone only)",
+						"Shows your Wayfinder connections on the compass when they're in your zone and not in your party. "
+						.. "Manage them on the Connections tab."),
+					check("compassFavIconDots", "Class-color dots instead of class icons",
+						"Shows connections as a flat class-color dot instead of their class icon, on the compass."),
+					size("compassFavIconSize", 48),
+				},
+				map = {
+					check("showFavoritesMap", "Show",
+						"Shows your Wayfinder connections on the world map, on any map they're on. Manage them on the Connections tab."),
+					check("mapFavIconDots", "Class-color dots instead of class icons",
+						"Shows connections as a flat class-color dot instead of their class icon, on the map."),
+					size("mapFavIconSize", 48),
+				},
+			},
+		},
+	},
+	{
+		name = "Places",
+		columns = true,
+		blocks = {
+			{ title = "Flight points",
+				compass = {
+					check("showFlightPathsCompass", "Show", "Shows flight points in your current zone on the compass -- grey boot = "
+						.. "already discovered, green boot = not yet discovered."),
+					size("compassFlightIconSize", 40),
+				},
+				map = {
+					check("showFlightPathsMap", "Show", "Shows flight points in your current zone on the world map -- grey boot = "
+						.. "already discovered, green boot = not yet discovered."),
+					size("mapFlightIconSize", 40),
+				},
+			},
+			{ title = "Auction houses",
+				compass = { check("showAuctioneerCompass", "Show nearby", "Shows the auction house on the compass once you're "
+					.. "within the show distance below -- they're in nearly every zone, so showing them zone-wide would clutter the compass.") },
+				map = { check("showAuctioneerMap", "Show", "Shows the auction house in your current zone on the world map.") },
+			},
+			{ title = "Banks",
+				compass = { check("showBankCompass", "Show nearby", "Shows the bank on the compass once you're within the show distance below.") },
+				map = { check("showBankMap", "Show", "Shows the bank in your current zone on the world map.") },
+			},
+			{ title = "Mailboxes",
+				compass = { check("showMailboxCompass", "Show the nearest", "Shows only the nearest mailbox on the compass, once you're "
+					.. "within the show distance below -- some cities have several.") },
+				map = { check("showMailboxMap", "Show", "Shows every mailbox in your current zone on the world map.") },
+			},
+			{ title = "Innkeepers",
+				compass = { check("showInnkeeperCompass", "Show nearby", "Shows the innkeeper on the compass once you're within the show distance below.") },
+				map = { check("showInnkeeperMap", "Show", "Shows the innkeeper in your current zone on the world map.") },
+			},
+			{ title = "Auction house, bank, mailbox and innkeeper icons",
+				compass = {
+					size("compassLocationIconSize", 40),
+					{ kind = "slider", key = "compassLocationRadius", label = "Show distance", min = 50, max = 1000, steps = 38, round = true, format = YardText },
+				},
+				map = {
+					size("mapLocationIconSize", 40),
+					note("The map shows them across the whole zone."),
+				},
+			},
+		},
+	},
+	{
+		name = "Waypoints",
+		columns = true,
+		blocks = {
+			{ title = "Waypoints",
+				compass = {
+					note("Always shown in your zone."),
+					size("compassIconSize", 40),
+				},
+				map = {
+					check("showWaypointsMinimap", "Also show on the minimap", "Shows waypoints in the zone you're in on the minimap "
+						.. "too. One that's off the edge sits on the rim, dimmed, pointing the way."),
+					size("mapIconSize", 40),
+				},
+			},
+			{ title = "Your corpse",
+				compass = {
+					check("showCorpseCompass", "Show while you're a ghost", "Points to your own corpse on the compass while you're a ghost."),
+					size("compassCorpseIconSize", 40),
+				},
+				map = {
+					check("showCorpseMap", "Show while you're a ghost", "Shows a pin for your own corpse on the world map while you're a ghost."),
+					size("mapCorpseIconSize", 40),
+				},
+			},
+		},
+	},
+	{
+		name = "Quests",
+		columns = true,
+		blocks = {
+			{ title = "Quest objectives",
+				compass = {
+					check("showQuests", "Show", "Shows a bearing icon for quests in your quest log whose objective is in your "
+						.. "current zone. Only quests Blizzard attached waypoint data to can show up -- some quests never will."),
+					size("compassQuestIconSize", 48),
+				},
+				map = {
+					note("The game's own map already shows them."),
+				},
+			},
+			{ title = "Quest tracker", full = {
+				check("sortQuestsByDistance", "Sort tracked quests by distance when entering a zone",
+					"When you arrive in a new zone, the quest tracker on the right re-sorts itself nearest first. "
+					.. "On a flight path it waits until you land, and in combat until the fight is over. Quests the game "
+					.. "gives no location for go to the bottom. The circle-arrow button on the tracker sorts it any time, "
+					.. "whether this is on or off."),
+			} },
+		},
+	},
+	{ name = "Connections", connections = true },
 }
 
 local ROW_SPACING = 30
-local WINDOW_WIDTH, WINDOW_HEIGHT = 520, 640
+local WINDOW_WIDTH, WINDOW_HEIGHT = 640, 640
 -- The page is built twice (standalone window and AddOns canvas), so these
 -- are plain lists covering the controls of both copies.
 local checkboxes = {}      -- { option = ..., box = ... }
@@ -149,7 +219,7 @@ end
 
 local function ShowHelp(owner, option)
 	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-	GameTooltip:AddLine(option.label, 1, 1, 1)
+	GameTooltip:AddLine(option.tipTitle or option.label, 1, 1, 1)
 	GameTooltip:AddLine(option.help, nil, nil, nil, true)
 	GameTooltip:Show()
 end
@@ -195,17 +265,6 @@ local function BuildColorSwatch(canvas, option, x, y)
 	return swatch
 end
 
-local function PercentText(value)
-	return string.format("%d%%", math.floor(value * 100 + 0.5))
-end
-
-local function PixelText(value)
-	return string.format("%dpx", math.floor(value + 0.5))
-end
-
-local function YardText(value)
-	return string.format("%dy", math.floor(value + 0.5))
-end
 
 -- Blizzard's own slider-with-arrow-buttons template (MinimalSliderWithSteppersTemplate),
 -- confirmed real and used this exact way (Init/RegisterCallback signature,
@@ -340,8 +399,6 @@ function ModuleSettings.RefreshFavorites()
 end
 
 local function BuildFavoritesSection(content, y)
-	BuildSectionHeader(content, "Connections", 16, y)
-	y = y - 26
 	local help = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	help:SetPoint("TOPLEFT", 16, y)
 	help:SetWidth(440)
@@ -401,11 +458,42 @@ local function syncAll()
 	ModuleSettings.RefreshFavorites()
 end
 
-local function BuildPage(container, scrollTop)
-	local scroll = CreateFrame("ScrollFrame", nil, container, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", container, "TOPLEFT", 0, scrollTop)
-	scroll:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -27, 4)
 
+-- ---------------------------------------------------------------------------
+-- Tabs (see TABS at the top). Built twice, like Shady Business's settings:
+-- into the standalone window (/wf settings) and into Options > AddOns >
+-- Wayfinder. Both copies re-read every setting when shown, so they never
+-- disagree. Each tab is its own scroll frame, in case a tab outgrows the
+-- window. Tab buttons are PanelTopTabButtonTemplate, the one Baganator
+-- uses on Forever.
+-- ---------------------------------------------------------------------------
+local COLUMN_X = { compass = 16, map = 300 }
+local ROW_HEIGHT = { check = ROW_SPACING, slider = ROW_SPACING * 2, color = ROW_SPACING, note = ROW_SPACING }
+
+local function buildRow(content, row, x, y)
+	if row.kind == "check" then
+		local box = BuildCheckbox(content, row, x, y)
+		checkboxes[#checkboxes + 1] = { option = row, box = box }
+		if row.key == "dynamicIconsEnabled" then box:HookScript("OnClick", updateDynamicIconSlidersEnabled) end
+	elseif row.kind == "slider" then
+		local slider = BuildSlider(content, row, x, y)
+		if row.dynamic then dynamicIconSliders[#dynamicIconSliders + 1] = slider end
+	elseif row.kind == "color" then
+		BuildColorSwatch(content, row, x + 4, y - 6)
+	else
+		local text = content:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+		text:SetPoint("TOPLEFT", x + 4, y - 8)
+		text:SetWidth(250)
+		text:SetJustifyH("LEFT")
+		text:SetText(row.text)
+	end
+	return ROW_HEIGHT[row.kind] or ROW_SPACING
+end
+
+local function buildTabPage(container, tab, top)
+	local scroll = CreateFrame("ScrollFrame", nil, container, "UIPanelScrollFrameTemplate")
+	scroll:SetPoint("TOPLEFT", container, "TOPLEFT", 0, top)
+	scroll:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", -27, 4)
 	local content = CreateFrame("Frame", nil, scroll)
 	content:SetPoint("TOPLEFT")
 	content:SetWidth(scroll:GetWidth())
@@ -413,59 +501,76 @@ local function BuildPage(container, scrollTop)
 	scroll:SetScript("OnSizeChanged", function(self) content:SetWidth(self:GetWidth()) end)
 
 	local y = -8
-
-	BuildSectionHeader(content, "Compass", 16, y)
-	y = y - 26
-	for _, option in ipairs(COMPASS_OPTIONS) do
-		local box = BuildCheckbox(content, option, 16, y)
-		checkboxes[#checkboxes + 1] = { option = option, box = box }
-		y = y - ROW_SPACING
-		if option.key == "dynamicIconsEnabled" then
-			-- Indented under the toggle that controls them, not buried at
-			-- the bottom of the unrelated COMPASS_SLIDERS block.
-			box:HookScript("OnClick", updateDynamicIconSlidersEnabled)
-			for _, sliderOption in ipairs(DYNAMIC_ICON_SLIDERS) do
-				local slider = BuildSlider(content, sliderOption, 32, y)
-				dynamicIconSliders[#dynamicIconSliders + 1] = slider
-				y = y - ROW_SPACING * 2
+	if tab.connections then
+		BuildFavoritesSection(content, y)
+		return scroll
+	end
+	if tab.columns then
+		BuildSectionHeader(content, "Compass", COLUMN_X.compass, y)
+		BuildSectionHeader(content, "Map", COLUMN_X.map, y)
+		y = y - 30
+	end
+	for _, block in ipairs(tab.blocks) do
+		local title = content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		title:SetPoint("TOPLEFT", 16, y)
+		title:SetText(block.title)
+		local line = content:CreateTexture(nil, "ARTWORK")
+		line:SetColorTexture(1, 1, 1, 0.12)
+		line:SetHeight(1)
+		line:SetPoint("TOPLEFT", 16, y - 16)
+		line:SetPoint("RIGHT", content, "RIGHT", -16, 0)
+		y = y - 22
+		if block.full then
+			for _, row in ipairs(block.full) do y = y - buildRow(content, row, COLUMN_X.compass, y) end
+		else
+			-- Compass and map rows side by side, each pair as tall as the taller one.
+			for i = 1, math.max(#block.compass, #block.map) do
+				local height = 0
+				if block.compass[i] then
+					block.compass[i].tipTitle = block.title .. " (compass)"
+					height = math.max(height, buildRow(content, block.compass[i], COLUMN_X.compass, y))
+				end
+				if block.map[i] then
+					block.map[i].tipTitle = block.title .. " (map)"
+					height = math.max(height, buildRow(content, block.map[i], COLUMN_X.map, y))
+				end
+				y = y - height
 			end
 		end
+		y = y - 14
 	end
-	y = y - 10
-	for _, option in ipairs(COMPASS_COLORS) do
-		BuildColorSwatch(content, option, 16, y)
-		y = y - ROW_SPACING
-	end
-	y = y - 10
-	for _, option in ipairs(COMPASS_SLIDERS) do
-		BuildSlider(content, option, 16, y)
-		y = y - ROW_SPACING * 2
-	end
+	content:SetHeight(-y + 16)
+	return scroll
+end
 
-	y = y - 18
-	BuildSectionHeader(content, "Map", 16, y)
-	y = y - 26
-	for _, option in ipairs(MAP_OPTIONS) do
-		checkboxes[#checkboxes + 1] = { option = option, box = BuildCheckbox(content, option, 16, y) }
-		y = y - ROW_SPACING
+local function BuildPage(container, top)
+	local tabs, pages = {}, {}
+	local function selectTab(index)
+		container.wfTab = index
+		for i, button in ipairs(tabs) do
+			if i == index then PanelTemplates_SelectTab(button) else PanelTemplates_DeselectTab(button) end
+			pages[i]:SetShown(i == index)
+		end
 	end
-	y = y - 10
-	for _, option in ipairs(MAP_SLIDERS) do
-		BuildSlider(content, option, 16, y)
-		y = y - ROW_SPACING * 2
+	for i, tab in ipairs(TABS) do
+		local button = CreateFrame("Button", nil, container, "PanelTopTabButtonTemplate")
+		button:SetText(tab.name)
+		PanelTemplates_TabResize(button, 15, nil, 70)
+		if i == 1 then
+			button:SetPoint("TOPLEFT", container, "TOPLEFT", 10, top)
+		else
+			button:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", 4, 0)
+		end
+		button:SetScript("OnClick", function() selectTab(i) end)
+		tabs[i] = button
+		pages[i] = buildTabPage(container, tab, top - 36)
 	end
-
-	y = y - 18
-	BuildSectionHeader(content, "Quest Tracker", 16, y)
-	y = y - 26
-	for _, option in ipairs(TRACKER_OPTIONS) do
-		checkboxes[#checkboxes + 1] = { option = option, box = BuildCheckbox(content, option, 16, y) }
-		y = y - ROW_SPACING
-	end
-
-	y = y - 18
-	BuildFavoritesSection(content, y)
-	container:HookScript("OnShow", syncAll)
+	selectTab(1)
+	container:HookScript("OnShow", function()
+		syncAll()
+		-- After the tab buttons' own OnShow, which may reset their look.
+		C_Timer.After(0, function() selectTab(container.wfTab or 1) end)
+	end)
 end
 
 -- Blizzard's standard window style (ButtonFrameTemplate: portrait, title
