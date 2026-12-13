@@ -148,6 +148,173 @@ local function getQuestUiMapID(questID)
 	return nil
 end
 
+-- The quest log header a quest sits under. In this era that's the quest's
+-- zone or dungeon name ("Krol'dok Stronghold"), even when the game gives the
+-- quest no map at all (/wf questzone, 2026-12-12: GetQuestUiMapID 0 for a
+-- dungeon quest).
+local function questHeader(questID)
+	local header
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+		local e = C_QuestLog.GetInfo(i)
+		if e and e.isHeader then header = e.title
+		elseif e and e.questID == questID then return header end
+	end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Dungeon entrances (WoW Forever)
+-- ---------------------------------------------------------------------------
+-- Wayfinder's own list: the zone each dungeon's entrance is in, with x, y
+-- (0-1) only where a source gives them for Forever. Researched 2026-12-12
+-- from warcraft.wiki.gg (community wiki, Forever zone maps): coordinates for
+-- the Forever dungeons, Gnomeregan and the Deadmines; zone only for the rest.
+-- Wailing Caverns: the in-game-confirmed spot Bookworm uses. Zone names are
+-- looked up as maps at runtime, so no map IDs are hard-coded.
+-- Gaps are filled by LEARNED entrances (below): where you stood just before
+-- walking into a dungeon. Learned beats this list; this list beats the
+-- Dungeon Journal addon, which is only asked last, if installed.
+local DUNGEONS = {
+	-- Forever's own
+	["City of Dalaran"] = { zone = "Alterac Mountains", x = 0.08, y = 0.61 },
+	["The Drowned City"] = { zone = "Stranglethorn Vale", x = 0.21, y = 0.28 },
+	["Krol'dok Stronghold"] = { zone = "Riverglades", x = 0.39, y = 0.39 },
+	["Alcaz Prison"] = { zone = "Dustwallow Marsh", x = 0.75, y = 0.15 },
+	["Blackmaw Hold"] = { zone = "Azshara" },
+	["Shaper's Terrace"] = { zone = "Un'Goro Crater", x = 0.56, y = 0.12 },
+	["Hall of Thanes"] = { zone = "Ironforge" },
+	["Excavation Site: Wetlands"] = { zone = "Wetlands", x = 0.534, y = 0.653 },
+	["Ruins of Lordaeron"] = { zone = "Tirisfal Glades" },
+	-- Classic
+	["Ragefire Chasm"] = { zone = "Orgrimmar" },
+	["Wailing Caverns"] = { zone = "The Barrens", x = 0.46, y = 0.365 },
+	["The Deadmines"] = { zone = "Westfall", x = 0.424, y = 0.726 },
+	["Shadowfang Keep"] = { zone = "Silverpine Forest" },
+	["The Stockade"] = { zone = "Stormwind City" },
+	["Blackfathom Deeps"] = { zone = "Ashenvale" },
+	["Gnomeregan"] = { zone = "Dun Morogh", x = 0.24, y = 0.40 },
+	["Razorfen Kraul"] = { zone = "The Barrens" },
+	["Razorfen Downs"] = { zone = "The Barrens" },
+	["Scarlet Monastery"] = { zone = "Tirisfal Glades" },
+	["Uldaman"] = { zone = "Badlands" },
+	["Zul'Farrak"] = { zone = "Tanaris" },
+	["Maraudon"] = { zone = "Desolace" },
+	["Sunken Temple"] = { zone = "Swamp of Sorrows" },
+	["Dire Maul"] = { zone = "Feralas" },
+	["Scholomance"] = { zone = "Western Plaguelands" },
+	["Stratholme"] = { zone = "Eastern Plaguelands" },
+	-- Blackrock Depths / Spire: no source said which side of the mountain;
+	-- learned when you walk in.
+}
+-- Other names the same dungeon goes by (quest log headers, wings).
+local ALIASES = {
+	["Deadmines"] = "The Deadmines", ["Stormwind Stockade"] = "The Stockade",
+	["The Temple of Atal'Hakkar"] = "Sunken Temple", ["Temple of Atal'Hakkar"] = "Sunken Temple",
+	["Excavation Site"] = "Excavation Site: Wetlands", ["Drowned City"] = "The Drowned City",
+}
+
+-- What you'd learned: name -> { mapID, x, y }, saved for the account.
+local function learned()
+	PC.db.dungeonEntrances = PC.db.dungeonEntrances or {}
+	return PC.db.dungeonEntrances
+end
+
+local mapNamed -- below
+
+-- Wings ("Scarlet Monastery: Library", "Dire Maul - East") fall back to their
+-- dungeon's own name.
+local function baseName(name)
+	return name:match("^(.-):%s") or name:match("^(.-)%s+%-%s") or name
+end
+
+-- A dungeon's entrance { mapID, x?, y? }, or nil if the name isn't a known dungeon.
+local function dungeonEntrance(name)
+	if not name then return nil end
+	local names = { name }
+	if ALIASES[name] then names[#names + 1] = ALIASES[name] end
+	if baseName(name) ~= name then names[#names + 1] = baseName(name) end
+	for _, n in ipairs(names) do
+		local l = learned()[n]
+		if l and l.mapID then return l end
+	end
+	for _, n in ipairs(names) do
+		local d = DUNGEONS[n]
+		local id = d and mapNamed(d.zone)
+		if id then return { mapID = id, x = d.x, y = d.y } end
+	end
+	-- Last resort: the Dungeon Journal addon (ForeverDungeonJournal, by Exehn),
+	-- read at runtime when installed, never copied.
+	local ns = _G.ForeverDungeonJournal_NS
+	local d = ns and type(ns.DB) == "table" and ns.DB[name]
+	local e = type(d) == "table" and d.entrance
+	if type(e) == "table" and type(e.mapID) == "number" then
+		return { mapID = e.mapID, x = tonumber(e.x), y = tonumber(e.y) }
+	end
+	return nil
+end
+
+-- Learning: Wayfinder keeps note of where you are outside (every half second)
+-- and whether you were moving. Arriving in a dungeon within a few seconds of
+-- being on the move outside = you walked in, so that spot is its entrance.
+-- Standing still (a summon, a group-finder teleport) or a long gap (a loading
+-- screen after a flight or hearth) records nothing.
+local lastOutside -- { mapID, x, y, at, movedAt }
+local function noteOutside()
+	if IsInInstance() then return end
+	local map = C_Map.GetBestMapForUnit("player")
+	local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+	if not pos then return end
+	local now = GetTime()
+	lastOutside = lastOutside or {}
+	lastOutside.mapID, lastOutside.at = map, now
+	lastOutside.x, lastOutside.y = pos:GetXY()
+	if (GetUnitSpeed("player") or 0) > 0 then lastOutside.movedAt = now end
+end
+
+local function learnOnArrival()
+	local inside, kind = IsInInstance()
+	if not inside or (kind ~= "party" and kind ~= "raid") then return end
+	local name = GetInstanceInfo()
+	local o = lastOutside
+	lastOutside = nil
+	if not name or not o or not o.movedAt then return end
+	local now = GetTime()
+	if now - o.at > 15 or o.at - o.movedAt > 2 then return end
+	learned()[name] = { mapID = o.mapID, x = o.x, y = o.y, at = time() }
+end
+
+-- Maps by name, built once (zone headers for quests the game gives no map).
+local mapsByName
+function mapNamed(name)
+	if not name then return nil end
+	if not mapsByName then
+		mapsByName = {}
+		for _, root in ipairs({ 946, 947 }) do
+			local ok, kids = pcall(C_Map.GetMapChildrenInfo, root, nil, true)
+			if ok and kids and #kids > 0 then
+				for _, k in ipairs(kids) do
+					if k.name and not mapsByName[k.name] then mapsByName[k.name] = k.mapID end
+				end
+				break
+			end
+		end
+	end
+	return mapsByName[name]
+end
+
+-- Where a quest is when the game won't say: (uiMapID, dungeonName, entrance).
+-- A dungeon quest gives its dungeon's entrance zone; a plain zone header gives
+-- the map of that name.
+local function questPlaceFromHeader(questID)
+	local header = questHeader(questID)
+	if not header then return nil end
+	local entrance = dungeonEntrance(header)
+	if entrance then return entrance.mapID, header, entrance end
+	local id = mapNamed(header)
+	if id then return id end
+	return nil
+end
+
 -- uiMapID -> its own name, or nil if unresolvable.
 local function mapName(uiMapID)
 	local ok, info = pcall(C_Map.GetMapInfo, uiMapID)
@@ -203,10 +370,13 @@ function Quests.GetFocusedOutOfZoneInfo()
 	local focusedQuestID = getFocusedQuestID()
 	if not focusedQuestID then return nil end
 	local questUiMapID = getQuestUiMapID(focusedQuestID)
+	local dungeon
+	if not questUiMapID then questUiMapID, dungeon = questPlaceFromHeader(focusedQuestID) end
 	if not questUiMapID then return nil end
 
 	local label = mapName(questUiMapID)
 	if not label then return nil end
+	if dungeon then label = dungeon .. " - " .. label end -- "Krol'dok Stronghold - Riverglades"
 
 	local playerUiMapID = C_Map.GetBestMapForUnit("player")
 	local questContinent = continentName(questUiMapID)
@@ -250,6 +420,13 @@ function Quests.GetAll()
 				or (watchedIDs and watchedIDs[info.questID])
 			if shouldShow then
 				local x, y = findPosition(info.questID, uiMapID, poiCache)
+				if not (x and y) and not getQuestUiMapID(info.questID) then
+					-- A dungeon quest in the zone you're in: point at the entrance.
+					local _, _, entrance = questPlaceFromHeader(info.questID)
+					if entrance and entrance.x and entrance.y and entrance.mapID == uiMapID then
+						x, y = entrance.x, entrance.y
+					end
+				end
 				if x and y then
 					local completeOk, completed = pcall(C_QuestLog.IsComplete, info.questID)
 					list[#list + 1] = {
@@ -320,6 +497,122 @@ function Quests.Debug()
 			print(string.format("  [%d] %s -- shown=%s x=%s y=%s",
 				info.questID, info.title, tostring(shouldShow and true or false), tostring(x), tostring(y)))
 		end
+	end
+end
+
+-- ---------------------------------------------------------------------------
+-- /wf questzone: test window, everything the game says about WHERE the
+-- focused quest is (built 2026-12-12 because a focused dungeon quest showed
+-- no zone/continent on the compass).
+-- ---------------------------------------------------------------------------
+local function chainText(id)
+	local parts, seen = {}, {}
+	while id and id ~= 0 and not seen[id] do
+		seen[id] = true
+		local ok, info = pcall(C_Map.GetMapInfo, id)
+		if not ok or not info then parts[#parts + 1] = tostring(id) .. "(?)"; break end
+		parts[#parts + 1] = string.format("%s [%d, type %s]", tostring(info.name), id, tostring(info.mapType))
+		id = info.parentMapID
+	end
+	return table.concat(parts, " > ")
+end
+
+local function questZoneTest()
+	local lines = { "Wayfinder quest zone test " .. date("%Y-%m-%d %H:%M"), "" }
+	local function add(s) lines[#lines + 1] = s end
+	local function try(label, f, ...)
+		local r = { pcall(f, ...) }
+		if not r[1] then add(label .. ": ERROR " .. tostring(r[2])); return end
+		local out = {}
+		for i = 2, math.max(2, select("#", unpack(r))) do out[#out + 1] = tostring(r[i]) end
+		add(label .. ": " .. table.concat(out, ", "))
+		return unpack(r, 2)
+	end
+
+	local id = getFocusedQuestID()
+	add("focused questID: " .. tostring(id))
+	if not id or id == 0 then
+		PC.ShowCopyableText("Wayfinder quest zone test", table.concat(lines, "\n") .. "\n\nNo quest is focused.")
+		return
+	end
+	add("title: " .. tostring(C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)))
+	local me = C_Map.GetBestMapForUnit("player")
+	add("you are on: " .. (me and chainText(me) or "nil"))
+	add("")
+
+	if _G.GetQuestUiMapID then
+		local m = try("GetQuestUiMapID", _G.GetQuestUiMapID, id)
+		if m and m ~= 0 then add("  = " .. chainText(m)) end
+	else add("GetQuestUiMapID: missing") end
+	if C_QuestLog.GetNextWaypoint then
+		local m = try("C_QuestLog.GetNextWaypoint (map, x, y)", C_QuestLog.GetNextWaypoint, id)
+		if m and m ~= 0 then add("  = " .. chainText(m)) end
+	end
+	if C_QuestLog.GetNextWaypointText then try("C_QuestLog.GetNextWaypointText", C_QuestLog.GetNextWaypointText, id) end
+	if C_QuestLog.GetDistanceSqToQuest then try("C_QuestLog.GetDistanceSqToQuest", C_QuestLog.GetDistanceSqToQuest, id) end
+	if C_QuestLog.GetQuestTagInfo then
+		local ok, tag = pcall(C_QuestLog.GetQuestTagInfo, id)
+		if ok and type(tag) == "table" then
+			local t = {}
+			for k, v in pairs(tag) do t[#t + 1] = k .. "=" .. tostring(v) end
+			add("C_QuestLog.GetQuestTagInfo: " .. table.concat(t, ", "))
+		else add("C_QuestLog.GetQuestTagInfo: " .. tostring(tag)) end
+	end
+	if _G.GetQuestTagInfo then try("GetQuestTagInfo (old)", _G.GetQuestTagInfo, id) end
+
+	-- The quest log header it sits under (in this era, the zone or dungeon name).
+	local header, info
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+		local e = C_QuestLog.GetInfo(i)
+		if e and e.isHeader then header = e.title
+		elseif e and e.questID == id then info = e; break end
+	end
+	add("")
+	add("quest log header: " .. tostring(header))
+	if info then
+		local t = {}
+		for k, v in pairs(info) do if type(v) ~= "table" then t[#t + 1] = k .. "=" .. tostring(v) end end
+		table.sort(t)
+		add("quest log info: " .. table.concat(t, ", "))
+	end
+
+	local e = dungeonEntrance(header)
+	add("dungeon entrance Wayfinder uses: " .. (e and (chainText(e.mapID)
+		.. (e.x and string.format(" at %.1f, %.1f", e.x * 100, e.y * 100) or " (zone only)")) or "none"))
+	local n = 0
+	for name, l in pairs(learned()) do
+		n = n + 1
+		add(string.format("  learned: %s -> %s at %.1f, %.1f", name, tostring(l.mapID), (l.x or 0) * 100, (l.y or 0) * 100))
+	end
+	if n == 0 then add("  learned: none yet") end
+
+	-- Maps with the header's name, anywhere under the world map.
+	add("")
+	if header then
+		local found = 0
+		for _, root in ipairs({ 946, 947 }) do
+			local ok, kids = pcall(C_Map.GetMapChildrenInfo, root, nil, true)
+			if ok and kids then
+				for _, k in ipairs(kids) do
+					if k.name == header then
+						found = found + 1
+						add("map named like the header: " .. chainText(k.mapID))
+					end
+				end
+				if found > 0 then break end
+			end
+		end
+		if found == 0 then add("no map named '" .. header .. "' under the world map") end
+	end
+
+	PC.ShowCopyableText("Wayfinder quest zone test", table.concat(lines, "\n"))
+end
+
+function Quests.ZoneTest()
+	local ok, err = pcall(questZoneTest)
+	if not ok then
+		PC.ShowCopyableText("Wayfinder quest zone test - ERROR",
+			"The test hit an error:\n\n" .. tostring(err) .. "\n\n" .. (debugstack and debugstack() or ""))
 	end
 end
 
@@ -482,6 +775,10 @@ end
 
 function Quests.Init()
 	addTrackerButton()
+	C_Timer.NewTicker(0.5, function() pcall(noteOutside) end)
+	local learnEv = CreateFrame("Frame")
+	learnEv:RegisterEvent("PLAYER_ENTERING_WORLD")
+	learnEv:SetScript("OnEvent", function() pcall(learnOnArrival) end)
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_CONTROL_GAINED",
 		"PLAYER_REGEN_ENABLED" }) do
