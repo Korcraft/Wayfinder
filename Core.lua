@@ -348,6 +348,8 @@ SlashCmdList.WAYFINDER = function(msg)
 		end
 	elseif cmd == "sorttest" then
 		if PC.SortTest then PC.SortTest.Run((rest:lower() == "native" and "native") or rest:lower() == "do") end
+	elseif cmd == "psi" then
+		if PC.PsiSettings then PC.PsiSettings.Command(rest) end
 	else
 		printHelp()
 	end

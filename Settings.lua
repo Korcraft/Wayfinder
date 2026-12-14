@@ -196,6 +196,7 @@ local TABS = {
 	},
 	{ name = "Connections", connections = true },
 }
+ModuleSettings.TABS = TABS -- PsiSettings.lua reads help texts and slider ranges from here
 
 local ROW_SPACING = 30
 local WINDOW_WIDTH, WINDOW_HEIGHT = 640, 640
@@ -599,6 +600,7 @@ local function BuildWindow()
 end
 
 function ModuleSettings.Init()
+	if PC.PsiSettings and PC.PsiSettings.Active() then return PC.PsiSettings.Init() end
 	if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then
 		return
 	end
@@ -614,6 +616,7 @@ end
 -- Toggles the standalone window.
 function ModuleSettings.Open()
 	if not PC.db then return end
+	if PC.PsiSettings and PC.PsiSettings.inUse then return PC.PsiSettings.Toggle() end
 	if not window then BuildWindow() end
 	window:SetShown(not window:IsShown())
 end
