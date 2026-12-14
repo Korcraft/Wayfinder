@@ -21,3 +21,4 @@ MapPins.lua
 Compass.lua
 Pings.lua
 Settings.lua
+PsiSettings.lua
