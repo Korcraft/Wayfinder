@@ -31,6 +31,12 @@ local function YardText(value)
 	return string.format("%dy", math.floor(value + 0.5))
 end
 
+-- options.charExpiry 1-4 (Privacy.lua).
+local EXPIRY_TEXT = { "7 days", "15 days", "30 days", "Never" }
+local function ExpiryText(value)
+	return EXPIRY_TEXT[math.floor(value + 0.5)] or ""
+end
+
 -- Row helpers for the tab data below.
 local function check(key, label, help) return { kind = "check", key = key, label = label, help = help } end
 local function size(key, max) return { kind = "slider", key = key, label = "Icon size", min = 10, max = max, steps = max - 10, round = true } end
@@ -96,7 +102,7 @@ local TABS = {
 					size("mapFavIconSize", 48),
 				},
 			},
-			{ title = "Privacy", full = {
+			{ title = "Privacy (type /wf private to make the character you're on private)", full = {
 				check("shareWithConnections", "Share my location with my connections",
 					"When off, your connections can't see where you are: they see you online with your location "
 						.. "hidden. You still see theirs. Your party always sees you. The minimap button's right-click "
@@ -105,6 +111,11 @@ local TABS = {
 					"A Wayfinder button on the edge of the minimap. Left-click opens these settings; right-click turns "
 						.. "Share my location on or off. Its ring is green while you share, red while you're hidden. "
 						.. "Drag it to move it. /wf minimap shows or hides it."),
+				check("newCharsPrivate", "New characters start private",
+					"A character you log into for the first time starts private: your connections can't see it until "
+					.. "you share it (/wf private off on it). Characters you already have are unchanged."),
+				{ kind = "slider", key = "charExpiry", label = "Forget characters not seen for", min = 1, max = 4, steps = 3,
+					round = true, format = ExpiryText },
 			} },
 		},
 	},

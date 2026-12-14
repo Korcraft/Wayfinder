@@ -170,10 +170,17 @@ local function NewLayout(frame, refresh, x, y, width)
 		return fs
 	end
 
-	-- `disabled`: greyed out, takes no clicks, still shows its help.
+	-- A checkbox for a setting in PC.db.options. `disabled`: greyed out,
+	-- takes no clicks, still shows its help.
 	function L:Check(key, label, help, disabled)
 		placed[key] = true
 		help = help or (Defs()[key] and Defs()[key].help)
+		return self:Toggle(label, help, function() return Get(key) end,
+			function(on) Set(key, on) end, disabled)
+	end
+
+	-- A checkbox with its own get() / set(on).
+	function L:Toggle(label, help, get, set, disabled)
 		local box = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
 		box:SetSize(CHECK_SIZE, CHECK_SIZE)
 		box:SetPoint("TOPLEFT", self.x - 2, self.y + 2)
@@ -185,17 +192,18 @@ local function NewLayout(frame, refresh, x, y, width)
 		local width = box.Text:GetStringWidth()
 		-- The label is part of the clickable area: it ends CHECK_LABEL_X + width from the box's left edge.
 		if type(width) == "number" then box:SetHitRectInsets(0, -(CHECK_LABEL_X - CHECK_SIZE + width), 0, 0) end
-		box:SetScript("OnClick", function(b) Set(key, b:GetChecked() and true or false); Psi.Sync() end)
+		box:SetScript("OnClick", function(b) set(b:GetChecked() and true or false); Psi.Sync() end)
 		Tooltip(box, label, help)
 		if disabled then
 			if box.SetMotionScriptsWhileDisabled then box:SetMotionScriptsWhileDisabled(true) end
 			box:Disable()
 		end
-		refresh[#refresh + 1] = function() box:SetChecked(Get(key) and true or false) end
+		refresh[#refresh + 1] = function() box:SetChecked(get() and true or false) end
 		return box
 	end
 
-	local function SliderLine(self, label, help, unit)
+	-- `noBox`: a plain text instead of the number box (for named steps).
+	local function SliderLine(self, label, help, unit, noBox)
 		local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		title:SetPoint("TOPLEFT", self.x, self.y - 4)
 		title:SetWidth(LABEL_WIDTH - 6)
@@ -212,6 +220,14 @@ local function NewLayout(frame, refresh, x, y, width)
 		local holder = CreateFrame("Frame", nil, frame, "MinimalSliderWithSteppersTemplate")
 		holder:SetSize(SLIDER_WIDTH, 20)
 		holder:SetPoint("TOPLEFT", self.x + LABEL_WIDTH, self.y)
+		if noBox then
+			local text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			text:SetPoint("LEFT", holder, "RIGHT", 10, 0)
+			text:SetWidth(BOX_WIDTH + 4 + UNIT_WIDTH + 10)
+			text:SetJustifyH("LEFT")
+			self.y = self.y - SLIDER_STEP - extra
+			return holder, text
+		end
 		local box = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
 		box:SetSize(BOX_WIDTH, 20)
 		box:SetPoint("LEFT", holder, "RIGHT", 10, 0)
@@ -406,6 +422,31 @@ local function NewLayout(frame, refresh, x, y, width)
 		refresh[#refresh + 1] = function() local c = Get(key); fill:SetColorTexture(c[1], c[2], c[3], 1) end
 		self.y = self.y - 24
 		return swatch
+	end
+
+	-- A slider over a few named steps (setting values 1 to #names), the
+	-- step's name beside it.
+	function L:Steps(key, label, help, names)
+		placed[key] = true
+		local holder, text = SliderLine(self, label, help or (Defs()[key] and Defs()[key].help), nil, true)
+		RepeatSteppers(holder)
+		local updating = false
+		local function Show(value) text:SetText(names[value] or "") end
+		holder:Init(Get(key), 1, #names, #names - 1, {})
+		holder:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_, value)
+			if updating then return end
+			value = math.max(1, math.min(#names, Round(value, 1)))
+			Set(key, value, true)
+			Show(value)
+			Psi.Sync()
+		end, holder)
+		refresh[#refresh + 1] = function()
+			updating = true
+			holder:SetValue(Get(key))
+			updating = false
+			Show(Get(key))
+		end
+		return holder
 	end
 
 	function L:OnRefresh(fn) refresh[#refresh + 1] = fn end
@@ -663,9 +704,32 @@ pages[3] = { title = "People", build = function(left, right, minHeight)
 		"showPartyMap", "mapPartyIconDots", "mapPartyIconSize" })
 	People("Connections (outside your party)", true, { "showFavoritesCompass", "compassFavIconDots", "compassFavIconSize",
 		"showFavoritesMap", "mapFavIconDots", "mapFavIconSize" })
-	left:Heading("Privacy")
-	left:Check("shareWithConnections", "Share my location")
-	left:Check("showMinimapButton", "Minimap button")
+
+	-- Privacy: sharing your location (Settings.lua's minimap button switches
+	-- it too), private characters (Privacy.lua; the characters are the ones
+	-- this PC knows when the page is built, at login), and the minimap button.
+	local Privacy = PC.Privacy
+	right:Heading("Privacy")
+	right:Check("shareWithConnections", "Share my location")
+	local mine, others = Privacy.MyCharacters()
+	right:Toggle("This character is private", "While you're on " .. (mine or "this character") .. ", Wayfinder tells "
+		.. "your connections nothing: they can't see it, and you won't see them on it. Same as /wf private.",
+		function() return Privacy.IsPrivate(mine) end, function(on) Privacy.SetPrivate(mine, on) end)
+	if #others > 0 then
+		right:Text("Your other characters (ticked = private):", "A private character is never shared with your "
+			.. "connections, and they can't see you while you're on it.", "Your other characters")
+		for _, name in ipairs(others) do
+			right:Toggle(name, nil, function() return Privacy.IsPrivate(name) end,
+				function(on) Privacy.SetPrivate(name, on) end)
+		end
+	end
+	right:Check("newCharsPrivate", "New characters start private")
+	right:Steps("charExpiry", "Forget after", "Characters not seen for this long are forgotten: your own stop being "
+		.. "shared with your connections, and your connections' ones are dropped (their most recent one always "
+		.. "stays). A forgotten character is found again the next time it logs in.",
+		{ "7 days", "15 days", "30 days", "Never" })
+	right:Check("showMinimapButton", "Minimap button")
+	right.y = right.y - 6
 	ConnectionList(right, minHeight)
 end }
 

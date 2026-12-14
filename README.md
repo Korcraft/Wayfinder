@@ -31,6 +31,10 @@ See friends outside your party. Right-click a player and pick **Add to Wayfinder
 
 Want to stay private? Right-click the Wayfinder minimap button (its ring turns from green to red), or turn off **Share my location** in the settings (People tab, Privacy): your connections see you online with your location hidden, and you still see theirs.
 
+**Private characters** (invisible rather than just hiding your location). `/wf private` on a character makes it private: while you're on it, Wayfinder tells your connections nothing, so they can't see it (and you won't see them on it), and your other characters never share it. A private character says so in chat when you log in. `/wf private off` shares it again. Your other characters can be made private from the settings, and **New characters start private** does it for every character you create. Connections on an older Wayfinder simply see a private character as offline; on this version their Wayfinder also forgets it and never contacts it. Private settings are kept per computer, so mark a character on each PC you play it on.
+
+**Forgetting characters.** Wayfinder can forget characters it hasn't seen for 7, 15 or 30 days (or never, the default): yours stop being shared, and your connections' ones are dropped. A forgotten character is found again as soon as it logs in.
+
 Play on more than one computer? Each one keeps its own list, so the first time you log in on another PC you're asked once whether to show that connection there too. **Not on this PC** keeps the connection on your other computers.
 
 Wayfinder keeps its messages to a minimum. It sends your position every few seconds only to connections in your zone (for the compass) and only while you move. Battle.net friends are seen coming online without any messages; everyone else gets one hello when you log in.

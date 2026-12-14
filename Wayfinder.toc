@@ -11,6 +11,7 @@ Core.lua
 Comm.lua
 Waypoints.lua
 PartyTracker.lua
+Privacy.lua
 Quests.lua
 FlightPoints.lua
 Locations.lua

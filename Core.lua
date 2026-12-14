@@ -62,6 +62,10 @@ local DEFAULTS = {
 		compassFavIconSize = 24,
 		mapFavIconSize = 24,
 		compassFavIconDots = false, -- false = class icons, true = class-color dots
+		-- Privacy.lua: new characters start private; forget characters not
+		-- seen for 7, 15 or 30 days (1-3) or never (4).
+		newCharsPrivate = false,
+		charExpiry = 4,
 		mapFavIconDots = false,
 		shareWithConnections = true, -- false = connections see you online, location hidden
 		showMinimapButton = true, -- left-click settings, right-click share on/off
@@ -204,6 +208,7 @@ local function printHelp()
 	print("  /wf fav remove <first surname> - remove your Wayfinder connection with them")
 	print("  /wf fav list        - your Wayfinder connections")
 	print("  /wf favtest         - test window: connection status and recent messages")
+	print("  /wf private [on|off] - make the character you're on private: your connections can't see it")
 	print("  /wf settings       - open the Wayfinder settings window (also under Options > AddOns)")
 	print("  /wf minimap        - show or hide the minimap button (right-click it: share location on/off)")
 	print("  /wf compass        - toggle the HUD compass")
@@ -358,6 +363,8 @@ SlashCmdList.WAYFINDER = function(msg)
 		if PC.SortTest then PC.SortTest.Run((rest:lower() == "native" and "native") or rest:lower() == "do") end
 	elseif cmd == "psi" then
 		if PC.PsiSettings then PC.PsiSettings.Command(rest) end
+	elseif cmd == "private" then
+		if PC.Privacy then PC.Privacy.Command(rest) end
 	else
 		printHelp()
 	end
