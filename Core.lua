@@ -328,6 +328,8 @@ SlashCmdList.WAYFINDER = function(msg)
 	elseif cmd == "favtest" then
 		local ok, err = pcall(PC.Favorites.Test)
 		if not ok then PC.ShowCopyableText("Wayfinder connections test - ERROR", tostring(err)) end
+	elseif cmd == "minimaptest" then
+		if PC.Settings.MinimapTest then PC.Settings.MinimapTest() end
 	elseif cmd == "minimap" then
 		PC.db.options.showMinimapButton = PC.db.options.showMinimapButton == false
 		if PC.Settings.UpdateMinimapButton then PC.Settings.UpdateMinimapButton() end

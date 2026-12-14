@@ -695,21 +695,26 @@ function ModuleSettings.InitMinimapButton()
 	b:SetFrameLevel(Minimap:GetFrameLevel() + 8)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b:RegisterForDrag("LeftButton")
-	b:SetHighlightTexture("Interface\Minimap\UI-Minimap-ZoomButton-Highlight")
+	b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
 	local bg = b:CreateTexture(nil, "BACKGROUND")
-	bg:SetTexture("Interface\Minimap\UI-Minimap-Background")
+	b.bg = bg
+	bg:SetTexture(136467) -- the standard minimap button background, by file ID as LibDBIcon does
 	bg:SetSize(20, 20)
 	bg:SetPoint("TOPLEFT", 7, -5)
 
 	local icon = b:CreateTexture(nil, "ARTWORK")
-	icon:SetTexture("Interface\Icons\INV_Misc_Map_01")
-	icon:SetSize(17, 17)
-	icon:SetPoint("TOPLEFT", 7, -6)
-	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.icon = icon
+	-- Wayfinder's own black-and-gold waypoint icon (round, transparent
+	-- corners), filling the ring's hole. Falls back to a game icon if the
+	-- file isn't found (a new file needs a full game restart to be seen).
+	icon:SetTexture("Interface/AddOns/Wayfinder/Textures/MinimapIcon.png")
+	if not icon:GetTexture() then icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01") end
+	icon:SetSize(20, 20)
+	icon:SetPoint("TOPLEFT", 7, -5)
 
 	local ring = b:CreateTexture(nil, "OVERLAY")
-	ring:SetTexture("Interface\Minimap\MiniMap-TrackingBorder")
+	ring:SetTexture(136430) -- the standard minimap button border, by file ID
 	ring:SetSize(53, 53)
 	ring:SetPoint("TOPLEFT")
 	ring:SetDesaturated(true) -- grey first, so the tint comes out pure green/red
@@ -739,4 +744,47 @@ function ModuleSettings.InitMinimapButton()
 
 	PlaceMinimapButton()
 	ModuleSettings.UpdateMinimapButton()
+end
+
+-- /wf minimaptest: what the game says about the minimap button, copyable.
+function ModuleSettings.MinimapTest()
+	local b = minimapButton
+	local lines = { "Wayfinder minimap button test", "" }
+	local function add(s) lines[#lines + 1] = s end
+	if not b then
+		add("No button was created (Minimap exists: " .. tostring(Minimap ~= nil) .. ")")
+	else
+		local function tex(t)
+			local ok, v = pcall(t.GetTexture, t)
+			local okF, f = pcall(t.GetTextureFileID, t)
+			return string.format("texture=%s fileID=%s shown=%s visible=%s alpha=%.2f size=%.0fx%.0f layer=%s",
+				tostring(ok and v), tostring(okF and f), tostring(t:IsShown()), tostring(t:IsVisible()), t:GetAlpha(),
+				t:GetWidth(), t:GetHeight(), tostring((t:GetDrawLayer())))
+		end
+		add(string.format("button: shown=%s visible=%s alpha=%.2f effectiveAlpha=%.2f strata=%s level=%d size=%.0fx%.0f",
+			tostring(b:IsShown()), tostring(b:IsVisible()), b:GetAlpha(), b:GetEffectiveAlpha(), b:GetFrameStrata(),
+			b:GetFrameLevel(), b:GetWidth(), b:GetHeight()))
+		local x, y = b:GetCenter()
+		local mx, my = Minimap:GetCenter()
+		add(string.format("position: button center %s,%s  minimap center %s,%s  minimap size %.0f  angle %s",
+			tostring(x and math.floor(x)), tostring(y and math.floor(y)), tostring(mx and math.floor(mx)),
+			tostring(my and math.floor(my)), Minimap:GetWidth(), tostring(PC.db.minimapAngle)))
+		add("minimap: strata=" .. Minimap:GetFrameStrata() .. " level=" .. Minimap:GetFrameLevel()
+			.. " parent=" .. tostring(Minimap:GetParent() and Minimap:GetParent():GetName()))
+		add("background: " .. tex(b.bg))
+		add("icon: " .. tex(b.icon))
+		add("ring: " .. tex(b.ring))
+		add("option showMinimapButton=" .. tostring(PC.db.options.showMinimapButton)
+			.. " shareWithConnections=" .. tostring(PC.db.options.shareWithConnections))
+	end
+	-- Other addons' minimap buttons, for comparison.
+	add("")
+	add("Other buttons on the minimap:")
+	for _, child in ipairs({ Minimap:GetChildren() }) do
+		local name = child.GetName and child:GetName()
+		if name and child ~= b and child:IsShown() then
+			add(string.format("  %s strata=%s level=%d alpha=%.2f", name, child:GetFrameStrata(), child:GetFrameLevel(), child:GetAlpha()))
+		end
+	end
+	PC.ShowCopyableText("Wayfinder minimap button test", table.concat(lines, "\n"))
 end
