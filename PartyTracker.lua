@@ -125,7 +125,9 @@ end
 -- both are the game's limits. Layers don't matter for positions: map
 -- coordinates are the same world on every layer. Messages (id = sender's
 -- account ID, the same on every PC they play on -- see myID):
---   REQ|id|class        please connect           GOT|id    request arrived
+--   REQ|id|class[|again]  please connect ("again": you said yes before,
+--                       maybe on another PC)     GOT|id    request arrived
+--   SKIP|id             "not on this PC": keep the connection, stop asking here
 --   ACC|id|class        accepted                 DEC|id    declined
 --   DEL|id              removed you on purpose   WHO|id    I don't know you
 --   HI|id|class         online check             ALTS|id|Name,Name...
@@ -135,16 +137,31 @@ PC.Favorites = PC.Favorites or {}
 local Fav = PC.Favorites
 Fav.PREFIX = "WAYFINDERF" -- <= 16 chars, same on every client
 
-local SEND_INTERVAL = 3    -- seconds between position updates to one online connection
-local PROBE_INTERVAL = 60  -- seconds between online checks of one offline character
-local PROBE_GAP = 1.5      -- seconds between any two online checks (stay inside the send allowance)
-local STALE_AFTER = 20     -- seconds without any message before a connection counts as offline
+-- How often your position goes out, per connection (1.13.0). Whispers are
+-- per person and the game allows about one addon message a second, so
+-- only the compass (same zone only) gets quick updates.
+local SEND_NEAR = 3        -- you're moving, they're in your zone (compass)
+local SEND_FAR = 15        -- you're moving, they're elsewhere (map pin only)
+local KEEPALIVE = 15       -- you're standing still: "still here"
+local MOVED = 0.0005       -- map-fraction change that counts as moving (well under a yard)
+local STALE_AFTER = 45     -- seconds without any message before a connection counts as offline
+-- Finding out who's online, instead of asking every character every minute:
+-- Battle.net friends' status first, an announcement when you log in, and
+-- a slow fallback for the rest.
+local FALLBACK_EVERY = 600 -- seconds between fallback checks of one offline connection
+local FALLBACK_CHARS = 3   -- how many of their most recently seen characters a fallback asks
+local LOGIN_CHARS = 6      -- the login announcement goes to at most this many per connection
+local HI_GAP = 1.5         -- seconds between any two online checks (stay inside the send allowance)
 local ANSWER_WAIT = 10     -- seconds to wait for a request to be received
 
 local live = {}        -- [id] = { char = "First Surname", uiMapID, x, y, class, instance, seen = GetTime() }
 local lastSent = {}    -- [id] = GetTime() of our last POS to them
-local lastProbe = {}   -- [charKey] = GetTime() of our last HI to that character
-local lastProbeAny = 0
+local lastPos = {}     -- [id] = { mapID, x, y, instance } we last sent them
+local hiQueue = {}     -- names waiting for an online check, sent one per HI_GAP
+local hiQueued = {}    -- [charKey] = true while queued
+local lastHiAny = 0
+local fallbackAt = {}  -- [id] = GetTime() of the last fallback round for them
+local bnetHi = {}      -- [charKey] = true once checked during this Battle.net sighting
 local asked = {}       -- [charKey] = GetTime() we sent REQ and haven't had GOT back
 local whispered = {}   -- [charKey] = GetTime() we last whispered them (for the "not online" filter)
 local toldOff = {}     -- [charKey] = GetTime() we last answered DEL/WHO unasked
@@ -272,12 +289,22 @@ local function conns()
 	return PC.db.connections
 end
 
+-- This PC only: [account ID] = true for people you answered "Not on this
+-- PC" (you're connected with them on another computer, just not here).
+local function notHere()
+	PC.db.notHere = PC.db.notHere or {}
+	return PC.db.notHere
+end
+
 local function rememberChar(e, name, class)
 	e.chars = e.chars or {}
 	local full = fullNameOf(name)
 	if full then
 		e.chars[full:lower()] = full
 		e.name = full
+		-- When each character was last heard from, so checks ask the likely ones first.
+		e.seenAt = e.seenAt or {}
+		e.seenAt[full:lower()] = time()
 	end
 	if class and class ~= "" then e.class = class end
 end
@@ -458,6 +485,7 @@ local function sendPosition(id)
 	local mapID, x, y, instance = myPosition()
 	if not mapID then return end
 	lastSent[id] = GetTime()
+	lastPos[id] = { mapID = mapID, x = x, y = y, instance = instance }
 	local inst = (instance or ""):gsub("|", "/")
 	send(l.char, string.format("POS|%s|%s|%d|%.4f|%.4f|%s", myID(), myClass(), mapID, x, y, inst))
 end
@@ -515,7 +543,8 @@ function Fav.Accept(id)
 	local e = conns()[id]
 	if not (e and e.status == "in") then return end
 	e.status = "on"
-	e.autoAsked = nil
+	e.autoAsked, e.again = nil, nil
+	notHere()[id] = nil
 	local who = e.reqChar or e.name
 	goOnline(id, who, e.class)
 	send(who, "ACC|" .. myID() .. "|" .. myClass())
@@ -528,7 +557,15 @@ end
 function Fav.Decline(id)
 	local e = conns()[id]
 	if not (e and e.status == "in") then return end
-	send(e.reqChar or e.name, "DEC|" .. myID())
+	if e.again then
+		-- They're connected with you on another PC of yours: say no for this
+		-- PC only, so the connection stays there and they stop asking here.
+		notHere()[id] = true
+		send(e.reqChar or e.name, "SKIP|" .. myID())
+		say("Wayfinder won't show " .. displayName(e.reqChar or e.name) .. " on this computer. Your other computers keep the connection.")
+	else
+		send(e.reqChar or e.name, "DEC|" .. myID())
+	end
 	conns()[id] = nil
 	changed()
 end
@@ -589,6 +626,21 @@ StaticPopupDialogs["WAYFINDER_FAV_REQUEST"] = {
 	OnAccept = function(_, id) Fav.Accept(id) end,
 	OnCancel = function(_, id, reason)
 		if reason == "clicked" then Fav.Decline(id) end -- Escape just leaves it for later (settings page)
+	end,
+	timeout = 0,
+	whileDead = true,
+	hideOnEscape = true,
+}
+
+-- The same person asking again because THIS computer doesn't have the
+-- connection (it lives in each PC's saved settings): usually your other PC.
+StaticPopupDialogs["WAYFINDER_FAV_AGAIN"] = {
+	text = "You're connected with %s in Wayfinder, but not on this computer (or this Wayfinder was reinstalled).\n\nShow each other here too?",
+	button1 = "Accept",
+	button2 = "Not on this PC",
+	OnAccept = function(_, id) Fav.Accept(id) end,
+	OnCancel = function(_, id, reason)
+		if reason == "clicked" then Fav.Decline(id) end
 	end,
 	timeout = 0,
 	whileDead = true,
@@ -661,6 +713,7 @@ local function onMessage(text, rawSender)
 		if mine and (mine.status == "on" or mine.status == "out") then
 			-- Already connected, or we asked them too: connect straight away.
 			mine.status, mine.autoAsked = "on", nil
+			notHere()[id] = nil
 			rememberChar(mine, sender, parts[3])
 			asked[charKey] = nil
 			goOnline(id, sender, parts[3])
@@ -668,15 +721,20 @@ local function onMessage(text, rawSender)
 			sendPosition(id)
 			sendAlts(id)
 			say("you and " .. displayName(sender) .. " are now connected in Wayfinder.")
+		elseif parts[4] == "again" and notHere()[id] then
+			-- Already answered "not on this PC": stay quiet, tell them to stop asking.
+			return sendOnce(sender, "SKIP|" .. myID())
 		else
-			local again = mine and mine.status == "in"
+			local repeated = mine and mine.status == "in"
 			local entry = { status = "in", chars = (list[id] and list[id].chars) or {} }
 			list[id] = entry
 			rememberChar(entry, sender, parts[3])
 			entry.reqChar = displayName(sender)
+			entry.again = parts[4] == "again" or nil
 			send(sender, "GOT|" .. myID())
-			if not (again and StaticPopup_Visible and StaticPopup_Visible("WAYFINDER_FAV_REQUEST")) then
-				StaticPopup_Show("WAYFINDER_FAV_REQUEST", displayName(sender), nil, id)
+			local popup = entry.again and "WAYFINDER_FAV_AGAIN" or "WAYFINDER_FAV_REQUEST"
+			if not (repeated and StaticPopup_Visible and StaticPopup_Visible(popup)) then
+				StaticPopup_Show(popup, displayName(sender), nil, id)
 			end
 		end
 		changed()
@@ -687,6 +745,7 @@ local function onMessage(text, rawSender)
 		if mine and (mine.status == "out" or mine.status == "on") then
 			local wasOn = mine.status == "on"
 			mine.status, mine.autoAsked = "on", nil
+			notHere()[id] = nil
 			rememberChar(mine, sender, parts[3])
 			asked[charKey] = nil
 			goOnline(id, sender, parts[3])
@@ -732,8 +791,17 @@ local function onMessage(text, rawSender)
 			rememberChar(e, sender)
 			live[id] = nil
 			asked[charKey] = GetTime()
-			send(sender, "REQ|" .. myID() .. "|" .. myClass())
-			say(displayName(sender) .. "'s Wayfinder lost its connections (reinstalled?), so it was sent a new request.")
+			-- "again": they've said yes before (maybe on another PC of theirs).
+			send(sender, "REQ|" .. myID() .. "|" .. myClass() .. "|again")
+			say(displayName(sender) .. "'s Wayfinder doesn't have your connection (another computer, or reinstalled?), so it was asked again.")
+			changed()
+		end
+	elseif kind == "SKIP" then
+		-- That PC of theirs said "not on this PC". The connection stays (their
+		-- other PCs still have it); just stop asking that one.
+		if e and e.status == "out" and e.autoAsked then
+			e.status = "on"
+			asked[charKey] = nil
 			changed()
 		end
 	elseif kind == "ALTS" then
@@ -754,6 +822,8 @@ local function onMessage(text, rawSender)
 				say(displayName(sender) .. " accepted. You're now connected in Wayfinder.")
 			elseif list[id] and list[id].status == "removed" then
 				return sendOnce(sender, "DEL|" .. myID())
+			elseif notHere()[id] then
+				return sendOnce(sender, "SKIP|" .. myID())
 			else
 				return sendOnce(sender, "WHO|" .. myID())
 			end
@@ -853,40 +923,222 @@ end
 
 local favFrame = CreateFrame("Frame")
 favFrame:SetScript("OnEvent", function(_, event, prefix, text, channel, sender)
-	if event == "CHAT_MSG_ADDON" and prefix == Fav.PREFIX and channel == "WHISPER" and type(sender) == "string" then
-		local ok, err = pcall(onMessage, text, sender)
-		if not ok then addLog("error: " .. tostring(err)) end
+	if event == "CHAT_MSG_ADDON" then
+		if prefix == Fav.PREFIX and channel == "WHISPER" and type(sender) == "string" then
+			local ok, err = pcall(onMessage, text, sender)
+			if not ok then addLog("error: " .. tostring(err)) end
+		end
+	else
+		Fav.FriendsChanged() -- a friend logged in/out or switched character
 	end
 end)
 
-local function tick()
-	if not PC.db then return end
-	local now = GetTime()
-	local list = conns()
-	local online = 0
-	for id in pairs(list) do if isOnline(id) then online = online + 1 end end
-	-- Stay inside the game's addon-message allowance (about one per second).
-	local interval = math.max(SEND_INTERVAL, online * 1.25)
-	local probeTarget
-	for id, e in pairs(list) do
-		if e.status == "on" then
-			if isOnline(id) then
-				if not inMyGroup(keyOf(live[id].char)) and now - (lastSent[id] or 0) >= interval then sendPosition(id) end
-			elseif not probeTarget then
-				-- Offline: check one of their characters at a time, each once a minute.
-				for charKey, name in pairs(e.chars or {}) do
-					if now - (lastProbe[charKey] or -PROBE_INTERVAL) >= PROBE_INTERVAL then
-						probeTarget = { charKey, name }
-						break
+-- ---------------------------------------------------------------------------
+-- Who's online (1.13.0). Instead of whispering every character of every
+-- offline connection once a minute:
+--  * Battle.net friends: the game says which character they're on (tested
+--    on Forever 2026-12-09: full "First Surname", wowProjectID = ours), so
+--    one HI goes to that character when it appears, and nothing while
+--    they're offline. Their Wayfinder account ID is the same hash of their
+--    BattleTag (see myID), so a friend maps straight to a connection, alts
+--    included. Reading friend status works; sending over Battle.net isn't
+--    used.
+--  * Character friends list: same idea, a HI when a connected character
+--    comes online.
+--  * Everyone: one announcement when you log in or /reload (whoever is
+--    online answers HI with their position), plus a slow fallback round.
+-- HIs go out one at a time, HI_GAP apart.
+-- ---------------------------------------------------------------------------
+
+local function queueHi(name)
+	local charKey = keyOf(name)
+	if not charKey or hiQueued[charKey] then return end
+	hiQueued[charKey] = true
+	hiQueue[#hiQueue + 1] = name
+end
+
+-- A connection's characters, most recently heard from first.
+local function recentChars(e, max)
+	local t = {}
+	for k, name in pairs(e.chars or {}) do
+		t[#t + 1] = { name = name, at = (e.seenAt and e.seenAt[k]) or 0 }
+	end
+	table.sort(t, function(a, b) return a.at > b.at end)
+	local out = {}
+	for i = 1, math.min(max, #t) do out[i] = t[i].name end
+	return out
+end
+
+-- tags[hash] = charKey they're playing on Forever, or false (a Battle.net
+-- friend, not in Forever right now). inGame[charKey] = { name, faction }.
+local friends = { ok = false, tags = {}, inGame = {}, listed = {} }
+local friendsDirty = false
+local announced = false -- no fallback rounds before the login announcement
+function Fav.FriendsChanged() friendsDirty = true end -- read on the next tick
+
+local function scanFriends()
+	local tags, inGame, listed = {}, {}, {}
+	local okN, n = pcall(BNGetNumFriends)
+	local bn = C_BattleNet and C_BattleNet.GetFriendAccountInfo and C_BattleNet.GetFriendNumGameAccounts
+		and C_BattleNet.GetFriendGameAccountInfo
+	if okN and type(n) == "number" and bn then
+		for i = 1, n do
+			local okA, acc = pcall(C_BattleNet.GetFriendAccountInfo, i)
+			local tag = okA and acc and acc.battleTag
+			if type(tag) == "string" and not (issecretvalue and issecretvalue(tag)) then
+				local h = hashOf("Wayfinder:" .. tag:lower())
+				tags[h] = tags[h] or false
+				local okG, count = pcall(C_BattleNet.GetFriendNumGameAccounts, i)
+				for j = 1, (okG and type(count) == "number") and count or 0 do
+					local okI, g = pcall(C_BattleNet.GetFriendGameAccountInfo, i, j)
+					if okI and g and g.isOnline and g.clientProgram == (BNET_CLIENT_WOW or "WoW")
+						and (not WOW_PROJECT_ID or g.wowProjectID == WOW_PROJECT_ID) then
+						local full = fullNameOf(g.characterName, g.realmName)
+						if full and full:find(" ") then
+							inGame[full:lower()] = { name = full, faction = g.factionName }
+							tags[h] = full:lower()
+						end
 					end
 				end
 			end
 		end
 	end
-	if probeTarget and now - lastProbeAny >= PROBE_GAP then
-		lastProbeAny = now
-		lastProbe[probeTarget[1]] = now
-		send(probeTarget[2], "HI|" .. myID() .. "|" .. myClass())
+	-- Character friends list (empty for players who only use Battle.net).
+	local okF, nf = pcall(C_FriendList and C_FriendList.GetNumFriends)
+	if okF and type(nf) == "number" then
+		for i = 1, nf do
+			local okI, info = pcall(C_FriendList.GetFriendInfoByIndex, i)
+			if okI and info and info.connected then
+				local full = gameName(info.name)
+				if full and full:find(" ") then listed[full:lower()] = full end
+			end
+		end
+	end
+	friends.ok = okN and type(n) == "number" and bn and true or false
+	friends.tags, friends.inGame, friends.listed = tags, inGame, listed
+end
+
+-- Battle.net status for a connection: a charKey (in Forever on it), false
+-- (Battle.net friend, not in Forever), or nil (not a Battle.net friend).
+local function bnetStatus(id)
+	local h = friends.ok and id:match("^b(%x+)$")
+	if not h then return nil end
+	return friends.tags[h]
+end
+Fav.BnetStatus = bnetStatus
+
+local bnetWas = {} -- [id] = last bnetStatus, to act on changes only
+local function applyFriends()
+	local seen = {}
+	local function sighted(charKey, name)
+		seen[charKey] = true
+		if bnetHi[charKey] then return end -- already checked during this sighting
+		local id = findByChar(charKey)
+		if id and isOnline(id) then return end
+		bnetHi[charKey] = true
+		queueHi(name)
+	end
+	for id, e in pairs(conns()) do
+		if e.status == "on" and id:sub(1, 1) ~= "?" then
+			local state = bnetStatus(id)
+			if state then
+				-- On a character: ask it, even a brand-new alt we've never seen.
+				if not isOnline(id) then sighted(state, friends.inGame[state].name) else seen[state] = true end
+			elseif state == false and bnetWas[id] and live[id] then
+				-- Just left Forever: offline now, not after the stale wait.
+				live[id] = nil
+				changed()
+			end
+			bnetWas[id] = state
+		end
+	end
+	-- Connected characters showing online by name (Battle.net or friends list).
+	for charKey, info in pairs(friends.inGame) do
+		if findByChar(charKey) then sighted(charKey, info.name) end
+	end
+	for charKey, name in pairs(friends.listed) do
+		if findByChar(charKey) then sighted(charKey, name) end
+	end
+	-- Forget sightings that ended, so their next login gets checked again.
+	for charKey in pairs(bnetHi) do
+		if not seen[charKey] then bnetHi[charKey] = nil end
+	end
+end
+
+-- Once after login or /reload: say hello to every connection that isn't
+-- known to be offline. Whoever's online answers with their position.
+local function announce()
+	if not PC.db then return end
+	announced = true
+	scanFriends()
+	friendsDirty = false
+	local now = GetTime()
+	for id, e in pairs(conns()) do
+		if e.status == "on" and id:sub(1, 1) ~= "?" then
+			fallbackAt[id] = now
+			if bnetStatus(id) == nil then
+				for _, name in ipairs(recentChars(e, LOGIN_CHARS)) do queueHi(name) end
+			end
+		end
+	end
+	applyFriends()
+end
+
+-- Who should get our position this second.
+local function sendPositions(now, list)
+	local myMap, mx, my, myInst = myPosition()
+	if not myMap then return end
+	local near = 0
+	for id, e in pairs(list) do
+		local l = live[id]
+		if e.status == "on" and isOnline(id) and l.uiMapID and Fav.SameZone(l.uiMapID, myMap) then near = near + 1 end
+	end
+	-- Several friends in your zone: spread out to stay inside the allowance.
+	local nearEvery = math.max(SEND_NEAR, near * 1.25)
+	for id, e in pairs(list) do
+		if e.status == "on" and isOnline(id) and not inMyGroup(keyOf(live[id].char)) then
+			local last, l = lastPos[id], live[id]
+			local every
+			if not last or last.mapID ~= myMap or last.instance ~= myInst then
+				every = 1 -- new map or zone: tell them now
+			elseif math.abs(last.x - mx) > MOVED or math.abs(last.y - my) > MOVED then
+				every = (l.uiMapID and Fav.SameZone(l.uiMapID, myMap)) and nearEvery or SEND_FAR
+			else
+				every = KEEPALIVE
+			end
+			if now - (lastSent[id] or 0) >= every then sendPosition(id) end
+		end
+	end
+end
+
+local function tick()
+	if not PC.db then return end
+	local now = GetTime()
+	local list = conns()
+	sendPositions(now, list)
+	if friendsDirty then
+		friendsDirty = false
+		scanFriends()
+		applyFriends()
+	end
+	-- Fallback for people Battle.net can't vouch for: their few most recent
+	-- characters, every 10 minutes, in case an announcement got lost.
+	for id, e in pairs(list) do
+		if announced and e.status == "on" and id:sub(1, 1) ~= "?" and not isOnline(id) and bnetStatus(id) == nil
+			and now - (fallbackAt[id] or 0) >= FALLBACK_EVERY then
+			fallbackAt[id] = now
+			for _, name in ipairs(recentChars(e, FALLBACK_CHARS)) do queueHi(name) end
+		end
+	end
+	if #hiQueue > 0 and now - lastHiAny >= HI_GAP then
+		local name = table.remove(hiQueue, 1)
+		local charKey = keyOf(name)
+		hiQueued[charKey] = nil
+		local id = findByChar(charKey)
+		if not (id and isOnline(id)) then
+			lastHiAny = now
+			send(name, "HI|" .. myID() .. "|" .. myClass())
+		end
 	end
 	for charKey, t in pairs(asked) do
 		if now - t > ANSWER_WAIT then
@@ -945,9 +1197,20 @@ function Fav.Init()
 			addLog("game opened OLD-style menu " .. tostring(which) .. " for " .. tostring(name or unit))
 		end)
 	end
+	-- Friends logging in/out or switching characters (no polling).
+	for _, ev in ipairs({ "BN_FRIEND_INFO_CHANGED", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_ACCOUNT_OFFLINE",
+		"BN_CONNECTED", "FRIENDLIST_UPDATE" }) do
+		pcall(favFrame.RegisterEvent, favFrame, ev)
+	end
 	C_Timer.NewTicker(1, function()
 		local ok, err = pcall(tick)
 		if not ok then addLog("tick error: " .. tostring(err)) end
+	end)
+	-- PLAYER_LOGIN (which calls this) fires on login and /reload, not on
+	-- loading screens. A few seconds' wait lets friend lists and chat settle.
+	C_Timer.After(5, function()
+		local ok, err = pcall(announce)
+		if not ok then addLog("announce error: " .. tostring(err)) end
 	end)
 end
 
@@ -983,6 +1246,27 @@ function Fav.Test()
 		end
 	end
 	if not any then lines[#lines + 1] = "  (none)" end
+	-- What Battle.net and the friends list say (1.13.0). The faction field
+	-- isn't trusted yet: this shows whether it matches the real faction.
+	scanFriends()
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "Friends (Battle.net readable: " .. tostring(friends.ok) .. ", your faction: " .. tostring(UnitFactionGroup("player")) .. "):"
+	local anyFriend = false
+	for charKey, info in pairs(friends.inGame) do
+		anyFriend = true
+		local cid = findByChar(charKey)
+		lines[#lines + 1] = string.format("  Battle.net, in Forever: %s  faction field=%s  connection=%s", info.name, tostring(info.faction), tostring(cid))
+	end
+	for id in pairs(conns()) do
+		local s = id:sub(1, 1) ~= "?" and bnetStatus(id)
+		if s ~= nil then lines[#lines + 1] = string.format("  connection %s: Battle.net friend, %s", id, s and ("playing " .. s) or "not in Forever") end
+	end
+	for _, name in pairs(friends.listed) do
+		anyFriend = true
+		lines[#lines + 1] = "  friends list, online: " .. name
+	end
+	if not anyFriend then lines[#lines + 1] = "  (nobody online in Forever)" end
+	lines[#lines + 1] = string.format("Online checks waiting: %d", #hiQueue)
 	lines[#lines + 1] = ""
 	lines[#lines + 1] = "Recent messages:"
 	for _, line in ipairs(log) do lines[#lines + 1] = "  " .. line end
