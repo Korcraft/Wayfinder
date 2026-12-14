@@ -3,7 +3,7 @@
 ## Title: Wayfinder
 ## Notes: Shared party waypoints, map pings, and a directional HUD compass.
 ## Author: Korcraft
-## Version: 1.15.1
+## Version: 1.16.0
 ## SavedVariables: WayfinderDB
 ## X-License: GPLv3
 
@@ -11,6 +11,7 @@ Core.lua
 Comm.lua
 Waypoints.lua
 PartyTracker.lua
+Privacy.lua
 Quests.lua
 FlightPoints.lua
 Locations.lua
@@ -18,6 +19,7 @@ Corpse.lua
 POI.lua
 IconStyle.lua
 MapPins.lua
+ZephrasIsle.lua
 Compass.lua
 Pings.lua
 Settings.lua

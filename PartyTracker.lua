@@ -299,7 +299,7 @@ end
 local function rememberChar(e, name, class)
 	e.chars = e.chars or {}
 	local full = fullNameOf(name)
-	if full then
+	if full and not (PC.Privacy and PC.Privacy.HiddenFor(e, full)) then
 		e.chars[full:lower()] = full
 		e.name = full
 		-- When each character was last heard from, so checks ask the likely ones first.
@@ -325,6 +325,7 @@ end
 local function send(target, msg)
 	local charKey = keyOf(target)
 	if not charKey then return end
+	if PC.Privacy and PC.Privacy.Silent() then return end -- a private character sends nothing (Privacy.lua)
 	whispered[charKey] = GetTime()
 	addLog("-> " .. target .. "  " .. msg)
 	local ok, err = pcall(C_ChatInfo.SendAddonMessage, Fav.PREFIX, msg, "WHISPER", fullNameOf(target))
@@ -511,16 +512,18 @@ local function sendAlts(id)
 	local first = true
 	local faction = UnitFactionGroup("player")
 	for _, c in pairs(PC.db.myChars or {}) do
-		-- Only this faction's: they couldn't whisper the others anyway.
-		if c.faction == faction then
+		-- Only this faction's: they couldn't whisper the others anyway. Never
+		-- private or forgotten ones (Privacy.lua).
+		if c.faction == faction and (not PC.Privacy or PC.Privacy.Shared(c.name)) then
 			local piece = (first and "" or ",") .. c.name
 			if #msg + #piece > 250 then break end
 			msg = msg .. piece
 			first = false
 		end
 	end
-	if first then return end
-	send(l.char, msg)
+	-- The private list first: a character just shared again must be unhidden before it's listed.
+	if PC.Privacy then send(l.char, "PRIV|" .. myID() .. "|" .. PC.Privacy.HiddenList()) end
+	if not first then send(l.char, msg) end
 end
 
 local function goOnline(id, sender, class)
@@ -539,6 +542,9 @@ function Fav.Request(name)
 	if not full then return say("usage: /wf fav <first name> <surname>, or target someone and type /wf fav") end
 	local charKey = full:lower()
 	if charKey == myFullName():lower() or (PC.db.myChars and PC.db.myChars[charKey]) then return say("that's one of your own characters.") end
+	if PC.Privacy and PC.Privacy.Silent() then
+		return say("this character is private, so it can't ask anyone to connect. /wf private off to share it first.")
+	end
 	local id, e = findByChar(charKey)
 	if e and e.status == "on" then return say("you're already connected with " .. displayName(full) .. " in Wayfinder.") end
 	if e and e.status == "in" then return Fav.Accept(id) end
@@ -662,6 +668,7 @@ local function onMessage(text, rawSender)
 	local sender = gameName(rawSender)
 	local charKey = keyOf(sender)
 	if not charKey or charKey == myFullName():lower() then return end
+	if PC.Privacy and PC.Privacy.Silent() then return end -- private: as if offline (Privacy.lua)
 	addLog("<- " .. sender .. " (" .. tostring(rawSender) .. ")  " .. text)
 	local parts = { strsplit("|", text) }
 	local kind, id = parts[1], parts[2]
@@ -694,6 +701,17 @@ local function onMessage(text, rawSender)
 	local pendingKey = "?" .. charKey
 	local pending = list[pendingKey]
 	if e and e.status == "removed" then e = nil end -- a removed note only answers HI/POS (below)
+
+	-- Their private characters (Privacy.lua): the list rides on HI and PRIV;
+	-- anything else from a hidden character is ignored.
+	if PC.Privacy and e and e.status == "on" then
+		if kind == "PRIV" or kind == "HI" then
+			PC.Privacy.ApplyHidden(e, kind == "PRIV" and parts[3] or parts[4])
+			if live[id] and PC.Privacy.HiddenFor(e, live[id].char) then live[id] = nil end
+			if kind == "PRIV" then return changed() end
+		end
+		if PC.Privacy.HiddenFor(e, sender) then return changed() end
+	end
 
 	-- An answer to our request before we knew their account ID: move it over.
 	local function claimPending()
@@ -820,7 +838,12 @@ local function onMessage(text, rawSender)
 			for name in (parts[3] or ""):gmatch("[^,]+") do
 				-- Versions before 1.12.1 sent first names only; those can't be whispered.
 				local full = fullNameOf(name)
-				if full and full:find(" ") then e.chars[full:lower()] = e.chars[full:lower()] or full end
+				if full and full:find(" ") and not (PC.Privacy and PC.Privacy.HiddenFor(e, full)) then
+					e.chars[full:lower()] = e.chars[full:lower()] or full
+					-- When each was last listed, for forgetting old ones (Privacy.lua).
+					e.listedAt = e.listedAt or {}
+					e.listedAt[full:lower()] = time()
+				end
 			end
 		end
 	elseif kind == "HI" or kind == "POS" then
@@ -1054,7 +1077,9 @@ local function applyFriends()
 	for id, e in pairs(conns()) do
 		if e.status == "on" and id:sub(1, 1) ~= "?" then
 			local state = bnetStatus(id)
-			if state then
+			if state and PC.Privacy and PC.Privacy.HiddenFor(e, state) then
+				seen[state] = true -- a private character of theirs: never asked (Privacy.lua)
+			elseif state then
 				-- On a character: ask it, even a brand-new alt we've never seen.
 				if not isOnline(id) then sighted(state, friends.inGame[state].name) else seen[state] = true end
 			elseif state == false and bnetWas[id] and live[id] then
@@ -1095,6 +1120,27 @@ local function announce()
 		end
 	end
 	applyFriends()
+end
+
+-- For Privacy.lua.
+Fav.Hash = hashOf
+-- A character just shared again: say hello as at login, Battle.net friends included.
+function Fav.Announce()
+	for k in pairs(bnetHi) do bnetHi[k] = nil end
+	announce()
+end
+-- The private list changed: everyone online gets it now, with the character list.
+function Fav.ShareAgain()
+	for id in pairs(live) do
+		altsSent[id] = nil
+		sendAlts(id)
+	end
+end
+-- The character you're on just went private: only the list, as a goodbye.
+function Fav.SendPrivacy()
+	for _, l in pairs(live) do
+		if l.char then send(l.char, "PRIV|" .. myID() .. "|" .. PC.Privacy.HiddenList()) end
+	end
 end
 
 -- Who should get our position this second.
@@ -1152,7 +1198,8 @@ local function tick()
 		local id = findByChar(charKey)
 		if not (id and isOnline(id)) then
 			lastHiAny = now
-			send(name, "HI|" .. myID() .. "|" .. myClass())
+			-- Our private characters' hashes ride along (Privacy.lua; older versions ignore the extra field).
+			send(name, "HI|" .. myID() .. "|" .. myClass() .. (PC.Privacy and ("|" .. PC.Privacy.HiddenList()) or ""))
 		end
 	end
 	for charKey, t in pairs(asked) do
@@ -1185,6 +1232,7 @@ function Fav.Init()
 		end
 	end
 	local me = myFullName()
+	if PC.Privacy then PC.Privacy.Init() end -- before this character joins myChars: it tells a new one
 	PC.db.myChars[me:lower()] = { name = me, faction = UnitFactionGroup("player") }
 	PC.db.favorites = nil -- the per-character list from before 1.11.0's release; never shipped
 	pcall(C_ChatInfo.RegisterAddonMessagePrefix, Fav.PREFIX)
