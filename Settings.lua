@@ -96,6 +96,16 @@ local TABS = {
 					size("mapFavIconSize", 48),
 				},
 			},
+			{ title = "Privacy", full = {
+				check("shareWithConnections", "Share my location with my connections",
+					"When off, your connections can't see where you are: they see you online with your location "
+						.. "hidden. You still see theirs. Your party always sees you. The minimap button's right-click "
+					.. "switches this too."),
+				check("showMinimapButton", "Minimap button",
+					"A Wayfinder button on the edge of the minimap. Left-click opens these settings; right-click turns "
+						.. "Share my location on or off. Its ring is green while you share, red while you're hidden. "
+						.. "Drag it to move it. /wf minimap shows or hides it."),
+			} },
 		},
 	},
 	{
@@ -216,6 +226,7 @@ local function SetValue(option, value)
 	PC.db.options[option.key] = value
 	if PC.Compass and PC.Compass.Refresh then PC.Compass.Refresh() end
 	if PC.MapPins and PC.MapPins.Refresh then PC.MapPins.Refresh() end
+	if ModuleSettings.UpdateMinimapButton then ModuleSettings.UpdateMinimapButton() end
 end
 
 local function ShowHelp(owner, option)
@@ -619,4 +630,113 @@ function ModuleSettings.Open()
 	if PC.PsiSettings and PC.PsiSettings.inUse then return PC.PsiSettings.Toggle() end
 	if not window then BuildWindow() end
 	window:SetShown(not window:IsShown())
+end
+
+-- ---------------------------------------------------------------------------
+-- Minimap button. Left-click opens the settings (whichever layout is in
+-- use), right-click turns "Share my location" on/off for your connections.
+-- Its ring shows that: green = shared, red = hidden. Drag it along the
+-- minimap's edge; the spot is remembered. The ring is the standard minimap
+-- button border, greyed out and then tinted, so it keeps the usual shape.
+-- ---------------------------------------------------------------------------
+local minimapButton
+
+local function SharingOn()
+	return PC.db.options.shareWithConnections ~= false
+end
+
+function ModuleSettings.UpdateMinimapButton()
+	if not minimapButton then return end
+	minimapButton:SetShown(PC.db.options.showMinimapButton ~= false)
+	if SharingOn() then
+		minimapButton.ring:SetVertexColor(0.3, 1, 0.3)
+	else
+		minimapButton.ring:SetVertexColor(1, 0.2, 0.2)
+	end
+end
+
+local function PlaceMinimapButton()
+	local angle = math.rad(PC.db.minimapAngle or 200)
+	local radius = Minimap:GetWidth() / 2 + 5
+	minimapButton:ClearAllPoints()
+	minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+local function MinimapTooltip(self)
+	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+	GameTooltip:AddLine("Wayfinder", 1, 1, 1)
+	if SharingOn() then
+		GameTooltip:AddLine("Your connections can see your location.", 0.3, 1, 0.3, true)
+	else
+		GameTooltip:AddLine("Your location is hidden from your connections.", 1, 0.3, 0.3, true)
+	end
+	GameTooltip:AddLine("Left-click: settings", 0.8, 0.8, 0.8)
+	GameTooltip:AddLine("Right-click: share location on/off", 0.8, 0.8, 0.8)
+	GameTooltip:AddLine("Drag: move this button", 0.8, 0.8, 0.8)
+	GameTooltip:Show()
+end
+
+function ModuleSettings.ToggleSharing()
+	if not PC.db then return end
+	PC.db.options.shareWithConnections = not SharingOn()
+	ModuleSettings.UpdateMinimapButton()
+	syncAll()
+	if PC.PsiSettings and PC.PsiSettings.Sync then PC.PsiSettings.Sync() end
+	print("|cff33ff99Wayfinder|r " .. (SharingOn() and "your connections can see your location again."
+		or "your location is now hidden from your connections. They still see you online."))
+end
+
+function ModuleSettings.InitMinimapButton()
+	if minimapButton or not Minimap then return end
+	local b = CreateFrame("Button", "WayfinderMinimapButton", Minimap)
+	minimapButton = b
+	b:SetSize(31, 31)
+	b:SetFrameStrata("MEDIUM")
+	b:SetFrameLevel(Minimap:GetFrameLevel() + 8)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:RegisterForDrag("LeftButton")
+	b:SetHighlightTexture("Interface\Minimap\UI-Minimap-ZoomButton-Highlight")
+
+	local bg = b:CreateTexture(nil, "BACKGROUND")
+	bg:SetTexture("Interface\Minimap\UI-Minimap-Background")
+	bg:SetSize(20, 20)
+	bg:SetPoint("TOPLEFT", 7, -5)
+
+	local icon = b:CreateTexture(nil, "ARTWORK")
+	icon:SetTexture("Interface\Icons\INV_Misc_Map_01")
+	icon:SetSize(17, 17)
+	icon:SetPoint("TOPLEFT", 7, -6)
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+	local ring = b:CreateTexture(nil, "OVERLAY")
+	ring:SetTexture("Interface\Minimap\MiniMap-TrackingBorder")
+	ring:SetSize(53, 53)
+	ring:SetPoint("TOPLEFT")
+	ring:SetDesaturated(true) -- grey first, so the tint comes out pure green/red
+	b.ring = ring
+
+	b:SetScript("OnClick", function(self, button)
+		if button == "RightButton" then
+			ModuleSettings.ToggleSharing()
+			if GameTooltip:IsOwned(self) then MinimapTooltip(self) end
+		else
+			ModuleSettings.Open()
+		end
+	end)
+	b:SetScript("OnEnter", MinimapTooltip)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b:SetScript("OnDragStart", function(self)
+		GameTooltip:Hide()
+		self:SetScript("OnUpdate", function()
+			local mx, my = Minimap:GetCenter()
+			local cx, cy = GetCursorPosition()
+			local scale = Minimap:GetEffectiveScale()
+			PC.db.minimapAngle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+			PlaceMinimapButton()
+		end)
+	end)
+	b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+
+	PlaceMinimapButton()
+	ModuleSettings.UpdateMinimapButton()
 end

@@ -63,6 +63,8 @@ local DEFAULTS = {
 		mapFavIconSize = 24,
 		compassFavIconDots = false, -- false = class icons, true = class-color dots
 		mapFavIconDots = false,
+		shareWithConnections = true, -- false = connections see you online, location hidden
+		showMinimapButton = true, -- left-click settings, right-click share on/off
 		centerLineColor = { 1.0, 1.0, 1.0 }, -- the "straight ahead" line in the middle of the compass HUD
 		tickColor = { 1.0, 1.0, 1.0 }, -- the minor/major degree ticks
 		letterColor = { 1.0, 1.0, 1.0 }, -- the N/NE/E/... cardinal letters
@@ -177,6 +179,7 @@ eventFrame:SetScript("OnEvent", function(_, event, addonName)
 		if PC.MapPins and PC.MapPins.Init then PC.MapPins.Init() end
 		if PC.Compass and PC.Compass.Init then PC.Compass.Init() end
 		if PC.Settings and PC.Settings.Init then PC.Settings.Init() end
+		if PC.Settings and PC.Settings.InitMinimapButton then PC.Settings.InitMinimapButton() end
 		print("|cff33ff99Wayfinder|r loaded. Type |cffffffff/wf help|r for commands.")
 	end
 end)
@@ -202,6 +205,7 @@ local function printHelp()
 	print("  /wf fav list        - your Wayfinder connections")
 	print("  /wf favtest         - test window: connection status and recent messages")
 	print("  /wf settings       - open the Wayfinder settings window (also under Options > AddOns)")
+	print("  /wf minimap        - show or hide the minimap button (right-click it: share location on/off)")
 	print("  /wf compass        - toggle the HUD compass")
 	print("  /wf quests         - toggle showing quest objectives")
 	print("  /wf facingcheck    - 10-second live test of which facing sources work here (turn while it runs)")
@@ -324,6 +328,10 @@ SlashCmdList.WAYFINDER = function(msg)
 	elseif cmd == "favtest" then
 		local ok, err = pcall(PC.Favorites.Test)
 		if not ok then PC.ShowCopyableText("Wayfinder connections test - ERROR", tostring(err)) end
+	elseif cmd == "minimap" then
+		PC.db.options.showMinimapButton = PC.db.options.showMinimapButton == false
+		if PC.Settings.UpdateMinimapButton then PC.Settings.UpdateMinimapButton() end
+		print("|cff33ff99Wayfinder|r minimap button " .. (PC.db.options.showMinimapButton and "shown." or "hidden. /wf minimap brings it back."))
 	elseif cmd == "settings" then
 		if PC.Settings then PC.Settings.Open() end
 	elseif cmd == "facingcheck" then

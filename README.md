@@ -29,6 +29,8 @@ Waypoints show on both the world map and the compass HUD, for you and everyone i
 
 See friends outside your party. Right-click a player and pick **Add to Wayfinder** (or `/wf fav First Surname`). When they accept, you're connected both ways: you see each other on the world map wherever they are, and on the compass when you're in the same zone. A connection covers your whole account, so all your characters and all of theirs, whichever one is online. Both players need Wayfinder, the same faction and the same ruleset; different layers are fine. Manage connections in the Connections section of the settings.
 
+Want to stay private? Right-click the Wayfinder minimap button (its ring turns from green to red), or turn off **Share my location** in the settings (People tab, Privacy): your connections see you online with your location hidden, and you still see theirs.
+
 Play on more than one computer? Each one keeps its own list, so the first time you log in on another PC you're asked once whether to show that connection there too. **Not on this PC** keeps the connection on your other computers.
 
 Wayfinder keeps its messages to a minimum. It sends your position every few seconds only to connections in your zone (for the compass) and only while you move. Battle.net friends are seen coming online without any messages; everyone else gets one hello when you log in.

@@ -105,6 +105,7 @@ local function Set(key, value, compassOnly)
 	PC.db.options[key] = value
 	if PC.Compass and PC.Compass.Refresh then PC.Compass.Refresh() end
 	if not compassOnly and PC.MapPins and PC.MapPins.Refresh then PC.MapPins.Refresh() end
+	if PC.Settings.UpdateMinimapButton then PC.Settings.UpdateMinimapButton() end
 end
 
 local function RefreshInstance(instance)
@@ -662,6 +663,9 @@ pages[3] = { title = "People", build = function(left, right, minHeight)
 		"showPartyMap", "mapPartyIconDots", "mapPartyIconSize" })
 	People("Connections (outside your party)", true, { "showFavoritesCompass", "compassFavIconDots", "compassFavIconSize",
 		"showFavoritesMap", "mapFavIconDots", "mapFavIconSize" })
+	left:Heading("Privacy")
+	left:Check("shareWithConnections", "Share my location")
+	left:Check("showMinimapButton", "Minimap button")
 	ConnectionList(right, minHeight)
 end }
 

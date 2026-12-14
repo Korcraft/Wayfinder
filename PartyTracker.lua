@@ -447,7 +447,9 @@ function Fav.List()
 			local online = e.status == "on" and isOnline(id)
 			local where
 			if online then
-				if l.instance and l.instance ~= "" then
+				if l.hidden then
+					where = "location hidden"
+				elseif l.instance and l.instance ~= "" then
 					where = "in " .. l.instance
 				elseif l.uiMapID then
 					local ok, info = pcall(C_Map.GetMapInfo, zoneOf(l.uiMapID))
@@ -479,10 +481,19 @@ local function myPosition()
 	return nil
 end
 
+-- What connections get: your position, or a blank one (map 0, no instance
+-- name) when "Share my location" is off. Blank still says you're online,
+-- so they keep sending you theirs; every version reads it as "no
+-- position" and clears your pin.
+local function sharedPosition()
+	if PC.db.options.shareWithConnections == false then return 0, 0, 0, nil end
+	return myPosition()
+end
+
 local function sendPosition(id)
 	local l = live[id]
 	if not (l and l.char) then return end
-	local mapID, x, y, instance = myPosition()
+	local mapID, x, y, instance = sharedPosition()
 	if not mapID then return end
 	lastSent[id] = GetTime()
 	lastPos[id] = { mapID = mapID, x = x, y = y, instance = instance }
@@ -841,6 +852,8 @@ local function onMessage(text, rawSender)
 			else
 				l.uiMapID, l.x, l.y, l.instance = nil, nil, nil, parts[7]
 			end
+			-- Map 0 with no instance name: they turned off "Share my location".
+			l.hidden = (mapID == 0 or not mapID) and (parts[7] or "") == "" or nil
 		end
 		if kind == "HI" or wasOffline then
 			sendPosition(id)
@@ -1086,7 +1099,9 @@ end
 
 -- Who should get our position this second.
 local function sendPositions(now, list)
-	local myMap, mx, my, myInst = myPosition()
+	-- Hidden: always "unchanged", so only the 15 s keepalive goes out. Turning
+	-- it on or off counts as a new map, so they hear about it within a second.
+	local myMap, mx, my, myInst = sharedPosition()
 	if not myMap then return end
 	local near = 0
 	for id, e in pairs(list) do
