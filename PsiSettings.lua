@@ -31,8 +31,8 @@ local COLOR_LINE = { 1, 1, 1, 0.08 }
 local COLOR_ACCENT = { 1, 0.72, 0.2 }
 local CHECK_SIZE, CHECK_STEP = 24, 20
 local CHECK_LABEL_X = 28 -- the label's start from the box's left edge: a 4 px gap after the 24 px box
-local LABEL_WIDTH, SLIDER_WIDTH, SLIDER_STEP = 116, 124, 30 -- slider lines: label | slider | number box
-local BOX_WIDTH = 40
+local LABEL_WIDTH, SLIDER_WIDTH, SLIDER_STEP = 116, 108, 30 -- slider lines: label | slider | number box | unit
+local BOX_WIDTH, UNIT_WIDTH = 40, 20
 local NUDGE = 100 -- the most a nudge slider moves in one push, either way
 local HELP_MARK = " |cff888888(?)|r"
 local CONNECTION_ROW = 36
@@ -194,7 +194,7 @@ local function NewLayout(frame, refresh, x, y, width)
 		return box
 	end
 
-	local function SliderLine(self, label, help)
+	local function SliderLine(self, label, help, unit)
 		local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		title:SetPoint("TOPLEFT", self.x, self.y - 4)
 		title:SetWidth(LABEL_WIDTH - 6)
@@ -216,6 +216,14 @@ local function NewLayout(frame, refresh, x, y, width)
 		box:SetPoint("LEFT", holder, "RIGHT", 10, 0)
 		box:SetAutoFocus(false)
 		box:SetJustifyH("CENTER")
+		if unit then
+			local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			fs:SetPoint("LEFT", box, "RIGHT", 4, 0)
+			fs:SetWidth(UNIT_WIDTH)
+			fs:SetJustifyH("LEFT")
+			fs:SetText(unit)
+			fs:SetTextColor(0.7, 0.7, 0.7)
+		end
 		self.y = self.y - SLIDER_STEP - extra
 		return holder, box
 	end
@@ -257,15 +265,16 @@ local function NewLayout(frame, refresh, x, y, width)
 	end
 
 	-- A slider over the setting's whole range, from Settings.lua's
-	-- min/max/steps. `percent`: a 0-1 setting shown as 0-100.
-	function L:Slider(key, label, help, percent)
+	-- min/max/steps. `percent`: a 0-1 setting shown as 0-100 (unit "%").
+	-- `unit`: shown after the number box.
+	function L:Slider(key, label, help, percent, unit)
 		placed[key] = true
 		local def = Defs()[key] or {}
 		help = help or def.help
 		local scale = percent and 100 or 1
 		local minValue, maxValue = def.min * scale, def.max * scale
 		local step = (maxValue - minValue) / def.steps
-		local holder, box = SliderLine(self, label, help)
+		local holder, box = SliderLine(self, label, help, unit or (percent and "%"))
 		RepeatSteppers(holder)
 		local updating = false
 		local function Show(value)
@@ -308,9 +317,9 @@ local function NewLayout(frame, refresh, x, y, width)
 	-- release the setting stays and the slider springs back to the middle.
 	-- − / + move it by `step`. The number box shows and takes the real value;
 	-- minValue/maxValue clamp every route in.
-	function L:Nudge(key, label, help, minValue, maxValue, step)
+	function L:Nudge(key, label, help, minValue, maxValue, step, unit)
 		placed[key] = true
-		local holder, box = SliderLine(self, label, help)
+		local holder, box = SliderLine(self, label, help, unit)
 		local base, updating, pressed = Get(key), false, false
 		local function Show(value) box:SetText(string.format("%d", Round(value, step))) end
 		local function Clamp(value) return math.max(minValue, math.min(maxValue, Round(value, step))) end
@@ -400,8 +409,8 @@ local function NewLayout(frame, refresh, x, y, width)
 
 	function L:OnRefresh(fn) refresh[#refresh + 1] = fn end
 
-	-- An icon-size slider (Settings.lua's 10 to 40/48).
-	function L:Size(key, label) return self:Slider(key, label or "Icon size") end
+	-- An icon-size slider (Settings.lua's 10 to 40/48 pixels).
+	function L:Size(key, label) return self:Slider(key, label or "Icon size", nil, false, "px") end
 
 	return L
 end
@@ -429,6 +438,27 @@ local function StatusText(e)
 	return "|cff66ff66online|r" .. (e.where and ("|cffaaaaaa - " .. e.where .. "|r") or "")
 end
 
+-- Hovering a connection lists every character Wayfinder knows for that
+-- person (PartyTracker.lua keeps them in the connection's `chars`), the one
+-- they're on marked.
+local function ShowCharacters(row)
+	local e = PC.db.connections and PC.db.connections[row.key]
+	local names = {}
+	for _, name in pairs(e and e.chars or {}) do names[#names + 1] = name end
+	if #names == 0 then return end
+	table.sort(names)
+	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+	GameTooltip:AddLine(#names == 1 and "Character" or ("Characters (" .. #names .. ")"), 1, 1, 1)
+	for _, name in ipairs(names) do
+		if row.onlineName and name:lower() == row.onlineName:lower() then
+			GameTooltip:AddLine(name .. "  |cff66ff66online|r")
+		else
+			GameTooltip:AddLine(name, 0.8, 0.8, 0.8)
+		end
+	end
+	GameTooltip:Show()
+end
+
 local function RefreshConnections(list)
 	local entries = PC.Favorites and PC.Favorites.List() or {}
 	for i, e in ipairs(entries) do
@@ -436,6 +466,9 @@ local function RefreshConnections(list)
 		if not row then
 			row = CreateFrame("Frame", nil, list.frame)
 			row:SetSize(COLUMN_WIDTH, CONNECTION_ROW - 2)
+			row:EnableMouse(true)
+			row:SetScript("OnEnter", ShowCharacters)
+			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 			row.name:SetPoint("TOPLEFT", 0, -2)
 			row.name:SetPoint("RIGHT", -136, 0)
@@ -460,6 +493,9 @@ local function RefreshConnections(list)
 		local c = PC.Favorites.ClassColor(e.class)
 		row.name:SetText(string.format("|cff%02x%02x%02x%s|r", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), e.display))
 		row.status:SetText(StatusText(e))
+		row.key = e.key
+		-- List() shows the character they're on when online, with "(+N)" for the others.
+		row.onlineName = e.online and e.display:gsub(" |c%x+%(%+%d+%)|r$", "") or false
 		row.remove:SetText(e.status == "in" and "Decline" or (e.status == "out" and "Cancel" or "Remove"))
 		row.remove.key = e.key
 		row.accept.key = e.key
@@ -548,7 +584,7 @@ pages[1] = { title = "Compass", build = function(left, right)
 	left:Check("showInnkeeperCompass", "Innkeepers")
 	left:Size("compassLocationIconSize")
 	left:Slider("compassLocationRadius", "Show distance", "How close you need to be (in yards) for auction houses, "
-		.. "banks, the nearest mailbox and innkeepers to show on the compass.")
+		.. "banks, the nearest mailbox and innkeepers to show on the compass.", false, "yd")
 	left:Heading("Waypoints")
 	left:Size("compassIconSize", "Icon size")
 	left:Heading("Your corpse")
@@ -559,12 +595,12 @@ pages[1] = { title = "Compass", build = function(left, right)
 
 	right:Heading("Compass HUD")
 	right:Check("compassEnabled", "Show the compass HUD")
-	right:Slider("compassWidth", "Width")
-	right:Slider("compassHeight", "Height")
+	right:Slider("compassWidth", "Width", nil, false, "px")
+	right:Slider("compassHeight", "Height", nil, false, "px")
 	right:Slider("hudOpacity", "Opacity", "How solid the compass strip's background is, in percent.", true)
 	right:Nudge("fieldOfView", "Field of view", "How many degrees of your surroundings the compass strip spans "
 		.. "(180 by default, 10 to 360). Drag to move it by up to 100 degrees; the slider then springs back to the "
-		.. "middle for the next push. - and + move it by 1. Or type a number and press Enter.", 10, 360, 1)
+		.. "middle for the next push. - and + move it by 1. Or type a number and press Enter.", 10, 360, 1, "°")
 	right:Heading("Colors")
 	right:Color("centerLineColor", "Center line")
 	right:Color("tickColor", "Ticks")
