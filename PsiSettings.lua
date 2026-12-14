@@ -30,6 +30,7 @@ local COLOR_NAV = { 0.09, 0.09, 0.09, 0.95 }
 local COLOR_LINE = { 1, 1, 1, 0.08 }
 local COLOR_ACCENT = { 1, 0.72, 0.2 }
 local CHECK_SIZE, CHECK_STEP = 24, 20
+local CHECK_LABEL_X = 28 -- the label's start from the box's left edge: a 4 px gap after the 24 px box
 local LABEL_WIDTH, SLIDER_WIDTH, SLIDER_STEP = 116, 124, 30 -- slider lines: label | slider | number box
 local BOX_WIDTH = 40
 local NUDGE = 100 -- the most a nudge slider moves in one push, either way
@@ -177,11 +178,12 @@ local function NewLayout(frame, refresh, x, y, width)
 		box:SetPoint("TOPLEFT", self.x - 2, self.y + 2)
 		self.y = self.y - CHECK_STEP
 		box.Text:ClearAllPoints()
-		box.Text:SetPoint("LEFT", box, "LEFT", 20, 0)
+		box.Text:SetPoint("LEFT", box, "LEFT", CHECK_LABEL_X, 0)
 		box.Text:SetFontObject(disabled and "GameFontDisable" or "GameFontHighlight")
 		box.Text:SetText(label .. (help and HELP_MARK or ""))
 		local width = box.Text:GetStringWidth()
-		if type(width) == "number" then box:SetHitRectInsets(0, -width, 0, 0) end
+		-- The label is part of the clickable area: it ends CHECK_LABEL_X + width from the box's left edge.
+		if type(width) == "number" then box:SetHitRectInsets(0, -(CHECK_LABEL_X - CHECK_SIZE + width), 0, 0) end
 		box:SetScript("OnClick", function(b) Set(key, b:GetChecked() and true or false); Psi.Sync() end)
 		Tooltip(box, label, help)
 		if disabled then
@@ -559,7 +561,7 @@ pages[1] = { title = "Compass", build = function(left, right)
 	right:Check("compassEnabled", "Show the compass HUD")
 	right:Slider("compassWidth", "Width")
 	right:Slider("compassHeight", "Height")
-	right:Slider("hudOpacity", "Background opacity", "In percent.", true)
+	right:Slider("hudOpacity", "Opacity", "How solid the compass strip's background is, in percent.", true)
 	right:Nudge("fieldOfView", "Field of view", "How many degrees of your surroundings the compass strip spans "
 		.. "(180 by default, 10 to 360). Drag to move it by up to 100 degrees; the slider then springs back to the "
 		.. "middle for the next push. - and + move it by 1. Or type a number and press Enter.", 10, 360, 1)
@@ -610,16 +612,20 @@ pages[3] = { title = "People", build = function(left, right, minHeight)
 		showFavoritesMap = "Shows your Wayfinder connections on the world map, on any map they're on. Manage them "
 			.. "under Your connections.",
 	}
-	local function People(title, show, showLabel, dots, size)
+	-- Each label says what it does on its own: the compass group, then the map group.
+	local function People(title, sameZone, keys)
 		left:Heading(title)
-		left:Check(show, showLabel, favHelp[show])
-		left:Check(dots, "Class-color dots")
-		left:Size(size)
+		left:Check(keys[1], "Show on the compass" .. (sameZone and " (same zone)" or ""), favHelp[keys[1]])
+		left:Check(keys[2], "Class-color dots on the compass")
+		left:Size(keys[3], "Compass icons")
+		left:Check(keys[4], "Show on the map", favHelp[keys[4]])
+		left:Check(keys[5], "Class-color dots on the map")
+		left:Size(keys[6], "Map icons")
 	end
-	People("Party members on the compass", "showPartyCompass", "Show", "compassPartyIconDots", "compassPartyIconSize")
-	People("Party members on the map", "showPartyMap", "Show", "mapPartyIconDots", "mapPartyIconSize")
-	People("Connections on the compass", "showFavoritesCompass", "Show (same zone only)", "compassFavIconDots", "compassFavIconSize")
-	People("Connections on the map", "showFavoritesMap", "Show", "mapFavIconDots", "mapFavIconSize")
+	People("Your party", false, { "showPartyCompass", "compassPartyIconDots", "compassPartyIconSize",
+		"showPartyMap", "mapPartyIconDots", "mapPartyIconSize" })
+	People("Connections (outside your party)", true, { "showFavoritesCompass", "compassFavIconDots", "compassFavIconSize",
+		"showFavoritesMap", "mapFavIconDots", "mapFavIconSize" })
 	ConnectionList(right, minHeight)
 end }
 
