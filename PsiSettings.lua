@@ -710,7 +710,7 @@ pages[3] = { title = "People", build = function(left, right, minHeight)
 	-- this PC knows when the page is built, at login), and the minimap button.
 	local Privacy = PC.Privacy
 	right:Heading("Privacy")
-	right:Check("shareWithConnections", "Share my location")
+	right:Check("shareWithConnections", "Share my location (all characters)")
 	local mine, others = Privacy.MyCharacters()
 	right:Toggle("This character is private", "While you're on " .. (mine or "this character") .. ", Wayfinder tells "
 		.. "your connections nothing: they can't see it, and you won't see them on it. Same as /wf private.",
