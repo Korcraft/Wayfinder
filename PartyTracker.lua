@@ -124,7 +124,7 @@ end
 -- has rulesets and chat stays within one; factions can't group either, so
 -- both are the game's limits. Layers don't matter for positions: map
 -- coordinates are the same world on every layer. Messages (id = sender's
--- account ID):
+-- account ID, the same on every PC they play on -- see myID):
 --   REQ|id|class        please connect           GOT|id    request arrived
 --   ACC|id|class        accepted                 DEC|id    declined
 --   DEL|id              removed you on purpose   WHO|id    I don't know you
@@ -159,20 +159,59 @@ local function addLog(line)
 end
 
 -- WoW Forever has no realms. A character's name is two parts, "First
--- Surname", unique across the whole region. The game may still tack an
--- internal realm onto names it hands addons ("First Surname-SomeRealm"),
--- but whispers only work to the plain "First Surname" (any suffix gives
--- "No player named..."; Guild Finder Forever hit the same thing). Forever
--- names can't contain hyphens, so everything from the first "-" on is that
--- suffix. So: drop it, keep the space, tidy the spacing.
-local function fullNameOf(name)
-	if type(name) ~= "string" then return nil end
-	name = name:match("^([^%-]*)") or name
+-- Surname", unique across the whole region, and whispers only reach that
+-- exact "First Surname". The game stores the SURNAME where the realm
+-- used to be: UnitFullName gives ("First", "Surname"), names come as
+-- "First-Surname", and like a realm the surname is left out when it's the
+-- same as yours (UnitName("player") is just "First"). Found 2026-12-13;
+-- dropping the "-Surname" part sent whispers to the first name alone,
+-- and they failed.
+-- So: "First-Surname" becomes "First Surname", a bare first name gets the
+-- surname passed in (default: none), and anything after an already-spaced
+-- name ("First Surname-Something") is dropped.
+local function fullNameOf(name, surname)
+	if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then return nil end
 	name = name:gsub("%s+", " "):match("^%s*(.-)%s*$")
+	local first, rest = name:match("^([^%-]+)%-(.*)$")
+	if first then
+		first = first:match("^%s*(.-)%s*$")
+		rest = rest:match("^([^%-]*)"):match("^%s*(.-)%s*$")
+		if first:find(" ") or rest == "" then
+			name = first
+		else
+			name = first .. " " .. rest
+		end
+	end
 	if name == "" then return nil end
+	if not name:find(" ") and type(surname) == "string" and surname ~= "" then
+		name = name .. " " .. surname
+	end
 	return name
 end
 Fav.FullNameOf = fullNameOf
+
+-- Your own surname: the "realm" the game leaves off same-surname names.
+local function mySurname()
+	local ok, s = pcall(GetRealmName)
+	if ok and type(s) == "string" and s ~= "" and not s:find(" ") then return s end
+	return nil
+end
+
+-- A name the GAME handed us (chat sender, menu, unit): a missing surname
+-- means "same as yours", like a missing realm used to.
+local function gameName(name, surname)
+	if type(surname) ~= "string" or surname == "" then surname = mySurname() end
+	return fullNameOf(name, surname)
+end
+
+function Fav.UnitFullName(unit)
+	local ok, name, surname = pcall(UnitFullName, unit)
+	if not (ok and name) then
+		ok, name, surname = pcall(UnitName, unit)
+		if not ok then return nil end
+	end
+	return gameName(name, surname)
+end
 
 local function keyOf(name)
 	local full = fullNameOf(name)
@@ -185,7 +224,7 @@ end
 Fav.DisplayName = displayName
 
 local function myFullName()
-	return fullNameOf(UnitName("player")) or "?"
+	return Fav.UnitFullName("player") or "?"
 end
 
 local function myClass()
@@ -193,7 +232,31 @@ local function myClass()
 	return token or ""
 end
 
+-- Two 31-bit string hashes -> 16 hex digits. Not secure, just stable.
+local function hashOf(s)
+	local a, b = 7, 13
+	for i = 1, #s do
+		local c = s:byte(i)
+		a = (a * 31 + c) % 2147483647
+		b = (b * 131 + c * 7 + i) % 2147483629
+	end
+	return string.format("%08x%08x", a, b)
+end
+
+-- Your account ID. Made from your Battle.net account, so every computer
+-- you play on gets the SAME one (a random one per install meant a second
+-- PC counted as a stranger). Only the hash is sent, never the BattleTag.
+-- Random if the game won't say who you are (older IDs stay known to your
+-- connections anyway: a message from a connected character re-keys them).
+local bnetChecked = false
 local function myID()
+	if not bnetChecked then
+		bnetChecked = true
+		local ok, _, tag = pcall(BNGetInfo)
+		if ok and type(tag) == "string" and tag ~= "" and not (issecretvalue and issecretvalue(tag)) then
+			PC.db.accountID = "b" .. hashOf("Wayfinder:" .. tag:lower())
+		end
+	end
 	if not PC.db.accountID then
 		PC.db.accountID = string.format("%06x%06x%06x", math.random(0, 0xFFFFFF), math.random(0, 0xFFFFFF), time() % 0xFFFFFF)
 	end
@@ -319,8 +382,7 @@ local function inMyGroup(charKey)
 	for i = 1, GetNumGroupMembers() do
 		local unit = raid and ("raid" .. i) or ("party" .. i)
 		if UnitExists(unit) then
-			local ok, name = pcall(GetUnitName, unit, true)
-			if ok and type(name) == "string" and keyOf(name) == charKey then return true end
+			if keyOf(Fav.UnitFullName(unit)) == charKey then return true end
 		end
 	end
 	return false
@@ -533,14 +595,38 @@ StaticPopupDialogs["WAYFINDER_FAV_REQUEST"] = {
 	hideOnEscape = true,
 }
 
-local function onMessage(text, sender)
+local function onMessage(text, rawSender)
+	local sender = gameName(rawSender)
 	local charKey = keyOf(sender)
 	if not charKey or charKey == myFullName():lower() then return end
-	addLog("<- " .. sender .. "  " .. text)
+	addLog("<- " .. sender .. " (" .. tostring(rawSender) .. ")  " .. text)
 	local parts = { strsplit("|", text) }
 	local kind, id = parts[1], parts[2]
 	if not id or id == "" or id:sub(1, 1) == "?" or id == myID() then return end
 	local list = conns()
+	-- A connected character writing under a new account ID (their ID now
+	-- comes from Battle.net, or another PC of theirs): the game vouches for
+	-- who sent it, so it's the same person. Move the connection over.
+	-- If both IDs already have an entry, they're merged into this one.
+	if not (list[id] and list[id].status == "removed") then
+		for oldId, old in pairs(list) do
+			if oldId ~= id and oldId:sub(1, 1) ~= "?" and old.status ~= "removed" and old.chars and old.chars[charKey] then
+				list[oldId], live[oldId], lastSent[oldId], altsSent[oldId] = nil, nil, nil, nil
+				local cur = list[id]
+				if not cur then
+					list[id] = old
+				else
+					cur.chars = cur.chars or {}
+					for k, v in pairs(old.chars) do cur.chars[k] = cur.chars[k] or v end
+					if old.status == "on" then cur.status = "on" end
+					cur.class = cur.class or old.class
+					cur.name = cur.name or old.name
+				end
+				addLog("   " .. oldId .. " is now " .. id)
+				break
+			end
+		end
+	end
 	local e = list[id]
 	local pendingKey = "?" .. charKey
 	local pending = list[pendingKey]
@@ -559,6 +645,15 @@ local function onMessage(text, sender)
 		for k, v in pairs(pending.chars or {}) do entry.chars[k] = v end
 		pending = nil
 		return entry
+	end
+
+	-- We asked a character of someone we already know (another PC of
+	-- theirs, or an alt): no separate request entry, it's the same person.
+	if pending and e then
+		list[pendingKey] = nil
+		e.chars = e.chars or {}
+		for k, v in pairs(pending.chars or {}) do e.chars[k] = e.chars[k] or v end
+		pending = nil
 	end
 
 	if kind == "REQ" then
@@ -644,8 +739,9 @@ local function onMessage(text, sender)
 	elseif kind == "ALTS" then
 		if e and e.status == "on" then
 			for name in (parts[3] or ""):gmatch("[^,]+") do
+				-- Versions before 1.12.1 sent first names only; those can't be whispered.
 				local full = fullNameOf(name)
-				if full then e.chars[full:lower()] = e.chars[full:lower()] or full end
+				if full and full:find(" ") then e.chars[full:lower()] = e.chars[full:lower()] or full end
 			end
 		end
 	elseif kind == "HI" or kind == "POS" then
@@ -739,7 +835,7 @@ local function addMenuEntry(tag, root, context)
 		local mine, theirs = UnitFactionGroup("player"), UnitFactionGroup(unit)
 		if theirs and mine and theirs ~= mine then return skip("other faction") end
 	end
-	local full = fullNameOf(name)
+	local full = (unit and Fav.UnitFullName(unit)) or gameName(name, context.server)
 	if not full or full:lower() == myFullName():lower() then return skip("yourself") end
 	local id, e = findByChar(full:lower())
 	local status = e and e.status
@@ -808,6 +904,19 @@ end
 function Fav.Init()
 	myID()
 	PC.db.myChars = PC.db.myChars or {}
+	-- Before 1.12.1 names lost their surname ("First" for "First Surname"),
+	-- and nobody can be whispered by first name alone: drop those.
+	for k in pairs(PC.db.myChars) do
+		if not k:find(" ") then PC.db.myChars[k] = nil end
+	end
+	for _, e in pairs(conns()) do
+		for k in pairs(e.chars or {}) do
+			if not k:find(" ") then e.chars[k] = nil end
+		end
+		if e.name and not e.name:find(" ") then
+			for _, n in pairs(e.chars or {}) do e.name = n break end
+		end
+	end
 	local me = myFullName()
 	PC.db.myChars[me:lower()] = { name = me, faction = UnitFactionGroup("player") }
 	PC.db.favorites = nil -- the per-character list from before 1.11.0's release; never shipped

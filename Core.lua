@@ -314,8 +314,7 @@ SlashCmdList.WAYFINDER = function(msg)
 			end
 		elseif rest == "" then
 			if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
-				local name, realm = UnitName("target")
-				PC.Favorites.Request((realm and realm ~= "") and (name .. "-" .. realm) or name)
+				PC.Favorites.Request(PC.Favorites.UnitFullName("target"))
 			else
 				print("|cffff4444Wayfinder|r target a player, or type /wf fav <name>.")
 			end

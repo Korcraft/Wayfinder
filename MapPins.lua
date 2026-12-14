@@ -718,9 +718,9 @@ local function setupLegend()
 	text:SetJustifyH("LEFT")
 	text:SetJustifyV("TOP")
 	text:SetText(
-		"Double-click: Temp waypoint (15m, shared)\n" ..
+		"Shift+click: Temp waypoint (15m, shared)\n" ..
 		"Alt+click: Permanent waypoint (local only)\n" ..
-		"Shift+click: Remove nearest waypoint"
+		"Shift+click a waypoint: Remove it"
 	)
 
 	legend:Show()
