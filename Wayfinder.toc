@@ -19,6 +19,7 @@ Corpse.lua
 POI.lua
 IconStyle.lua
 MapPins.lua
+ZephrasIsle.lua
 Compass.lua
 Pings.lua
 Settings.lua
