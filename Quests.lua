@@ -627,6 +627,28 @@ end
 -- never on a flight path (waits until you land).
 local sortPending = false
 
+-- Inside a dungeon the game gives no quest distances (positions are hidden
+-- there), so the sort can't go by distance. Instead that dungeon's quests
+-- go to the top: a quest belongs to it when its quest log header is the
+-- dungeon's name (aliases and wings count: "Scarlet Monastery: Library").
+local function currentDungeon()
+	local inside, kind = IsInInstance()
+	if not inside or (kind ~= "party" and kind ~= "raid") then return nil end
+	return (GetInstanceInfo())
+end
+
+local function dungeonKey(name)
+	if type(name) ~= "string" then return nil end
+	name = ALIASES[name] or name
+	name = baseName(name)
+	return (ALIASES[name] or name):lower()
+end
+
+local function inDungeon(questID, dungeon)
+	local header = questHeader(questID)
+	return header ~= nil and dungeonKey(header) == dungeonKey(dungeon)
+end
+
 local function questDistSq(id)
 	local ok, d = pcall(C_QuestLog.GetDistanceSqToQuest, id)
 	if not ok or type(d) ~= "number" or (_G.issecretvalue and _G.issecretvalue(d)) then return nil end
@@ -641,16 +663,20 @@ function Quests.SortTracker()
 		return false
 	end
 	sortPending = false
+	local dungeon = currentDungeon()
 	local list = {}
 	for i = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
 		if id then
 			local wt = C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(id)
-			list[#list + 1] = { id = id, d = questDistSq(id) or math.huge, i = i, wt = wt }
+			-- here = 0 for this dungeon's quests (top), 1 for everything else
+			local here = (dungeon and inDungeon(id, dungeon)) and 0 or 1
+			list[#list + 1] = { id = id, d = questDistSq(id) or math.huge, i = i, wt = wt, here = here }
 		end
 	end
 	if #list < 2 then return true, false end
 	table.sort(list, function(a, b)
+		if a.here ~= b.here then return a.here < b.here end
 		if a.d ~= b.d then return a.d < b.d end
 		return a.i < b.i
 	end)
@@ -683,6 +709,10 @@ end
 local lastSortZone
 
 local function zoneNow()
+	-- A dungeon counts as its own "zone": walking in sorts its quests to the
+	-- top, walking out sorts by distance again.
+	local dungeon = currentDungeon()
+	if dungeon then return "dungeon:" .. dungeon end
 	local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
 	-- walk up to the zone (caves, buildings and city districts belong to it)
 	local guard = 0
@@ -766,7 +796,8 @@ local function addTrackerButton()
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetText("Sort quests by distance")
-		GameTooltip:AddLine("Puts the nearest tracked quest at the top.", 1, 1, 1, true)
+		GameTooltip:AddLine("Puts the nearest tracked quest at the top. Inside a dungeon, that dungeon's "
+			.. "quests go to the top instead.", 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -838,11 +869,14 @@ local function distSq(id)
 end
 
 local function orderLines(ids, lines)
+	local dungeon = currentDungeon()
+	if dungeon then lines[#lines + 1] = "  inside dungeon: " .. dungeon .. " (its quests sort to the top)" end
 	for i, id in ipairs(ids) do
 		local d, extra = distSq(id)
-		lines[#lines + 1] = string.format("  %d. [%d] %s  -  %s%s", i, id, title(id),
+		lines[#lines + 1] = string.format("  %d. [%d] %s  -  %s%s  header: %s%s", i, id, title(id),
 			d and string.format("%d yd", math.floor(math.sqrt(d) + 0.5)) or "no distance",
-			" (onContinent=" .. tostring(extra) .. ")")
+			" (onContinent=" .. tostring(extra) .. ")", tostring(questHeader(id)),
+			(dungeon and inDungeon(id, dungeon)) and "  << this dungeon" or "")
 	end
 end
 

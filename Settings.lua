@@ -210,8 +210,9 @@ local TABS = {
 				check("sortQuestsByDistance", "Sort tracked quests by distance when entering a zone",
 					"When you arrive in a new zone, the quest tracker on the right re-sorts itself nearest first. "
 					.. "On a flight path it waits until you land, and in combat until the fight is over. Quests the game "
-					.. "gives no location for go to the bottom. The circle-arrow button on the tracker sorts it any time, "
-					.. "whether this is on or off."),
+					.. "gives no location for go to the bottom. Inside a dungeon, that dungeon's quests go to the top "
+					.. "instead (the game gives no distances there), and leaving it sorts by distance again. The "
+					.. "circle-arrow button on the tracker sorts it any time, whether this is on or off."),
 			} },
 		},
 	},
