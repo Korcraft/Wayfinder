@@ -819,10 +819,10 @@ local function updateCompass()
 				local dx = (focusedItem.position.x - px) * mapWidth
 				local dy = (focusedItem.position.y - py) * mapHeight
 				local distance = math.sqrt(dx * dx + dy * dy)
-				questDistanceText:SetText(string.format("%d yd", distance))
+				questDistanceText:SetText(string.format("Focus Quest - %d yd", distance))
 				questDistanceText:Show()
 			elseif outOfZone and outOfZone.label then
-				questDistanceText:SetText(outOfZone.label)
+				questDistanceText:SetText("Focus Quest - " .. outOfZone.label)
 				questDistanceText:Show()
 			else
 				questDistanceText:Hide()
