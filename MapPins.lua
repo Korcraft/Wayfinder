@@ -729,6 +729,7 @@ end
 function MapPins.Init()
 	setupMapClickGestures()
 	setupLegend()
+	MapPins.SetupMinimapClicks()
 
 	-- Wrapped in pcall so one bad map (e.g. a brand-new dungeon whose
 	-- canvas/floor data behaves differently) can't silently wedge pin
@@ -803,26 +804,75 @@ local function hideMiniFrom(i)
 	for j = i, #miniPins do miniPins[j]:Hide() end
 end
 
-function MapPins.UpdateMinimap()
-	if not (PC.db.options.showWaypointsMinimap and Minimap and Minimap:IsShown()) then return hideMiniFrom(1) end
+-- What the minimap shows right now: your map, your spot on it (0-1), its size
+-- in yards, the scale (minimap pixels per yard, radius) and the rotation.
+-- nil where the game gives no position.
+local function minimapView()
 	local uiMapID = C_Map.GetBestMapForUnit("player")
 	local pos = uiMapID and C_Map.GetPlayerMapPosition(uiMapID, "player")
-	if not pos then return hideMiniFrom(1) end
+	if not pos then return nil end
 	local px, py = pos:GetXY()
+	if not (px and py) or (px == 0 and py == 0) then return nil end
 	local ok, w, h = pcall(C_Map.GetMapWorldSize, uiMapID)
-	if not (ok and w and h and w > 0 and h > 0) then return hideMiniFrom(1) end
-
+	if not (ok and w and h and w > 0 and h > 0) then return nil end
 	local zoom = Minimap:GetZoom() or 0
 	local indoors = _G.IsIndoors and _G.IsIndoors()
 	local yardsAcross = (indoors and MINIMAP_YARDS.indoor or MINIMAP_YARDS.outdoor)[zoom] or 400
 	local radius = Minimap:GetWidth() / 2
-	local pixPerYard = radius / (yardsAcross / 2)
 	local facing = 0
 	if GetCVar("rotateMinimap") == "1" and GetPlayerFacing then
 		local f = GetPlayerFacing()
 		if type(f) == "number" and not (_G.issecretvalue and _G.issecretvalue(f)) then facing = f end
 	end
-	local cosF, sinF = math.cos(facing), math.sin(facing)
+	return { uiMapID = uiMapID, px = px, py = py, w = w, h = h, radius = radius,
+		pixPerYard = radius / (yardsAcross / 2), cosF = math.cos(facing), sinF = math.sin(facing) }
+end
+
+-- Adding waypoints on the minimap: Shift+click drops a temp waypoint, Alt+click
+-- a permanent one, same as the world map. A clear frame over the minimap
+-- takes the click, but only while Shift or Alt is held, so plain clicks still
+-- ping and the tracking blips keep their tooltips. It sits under the
+-- waypoint pins, so Shift+click on a pin still removes it.
+local function setupMinimapClicks()
+	if not Minimap then return end
+	local catcher = CreateFrame("Frame", nil, Minimap)
+	catcher:SetAllPoints(Minimap)
+	catcher:SetFrameLevel(Minimap:GetFrameLevel() + 4)
+	catcher:EnableMouse(false)
+	catcher:SetScript("OnMouseUp", function(_, button)
+		if button ~= "LeftButton" then return end
+		local permanent = IsAltKeyDown() and not IsShiftKeyDown()
+		if not (permanent or IsShiftKeyDown()) then return end
+		local v = minimapView()
+		if not v then return end
+		local scale = Minimap:GetEffectiveScale()
+		local cx, cy = GetCursorPosition()
+		local mx, my = Minimap:GetCenter()
+		local ox, oy = cx / scale - mx, cy / scale - my
+		if ox * ox + oy * oy > v.radius * v.radius then return end -- outside the round map
+		-- back from minimap pixels to yards (+x east, +y south), undoing the rotation
+		local sx, sy = ox / v.pixPerYard, -oy / v.pixPerYard
+		local dx = sx * v.cosF + sy * v.sinF
+		local dy = -sx * v.sinF + sy * v.cosF
+		local x, y = v.px + dx / v.w, v.py + dy / v.h
+		if x < 0 or x > 1 or y < 0 or y > 1 then return end
+		PC.Waypoints.AddAt(v.uiMapID, { x = x, y = y }, nil, nil, not permanent)
+	end)
+	local watcher = CreateFrame("Frame")
+	watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
+	watcher:SetScript("OnEvent", function()
+		local on = PC.db and PC.db.options.showWaypointsMinimap and (IsShiftKeyDown() or IsAltKeyDown())
+		catcher:EnableMouse(on and true or false)
+	end)
+end
+MapPins.SetupMinimapClicks = setupMinimapClicks
+
+function MapPins.UpdateMinimap()
+	if not (PC.db.options.showWaypointsMinimap and Minimap and Minimap:IsShown()) then return hideMiniFrom(1) end
+	local v = minimapView()
+	if not v then return hideMiniFrom(1) end
+	local uiMapID, px, py, w, h = v.uiMapID, v.px, v.py, v.w, v.h
+	local radius, pixPerYard, cosF, sinF = v.radius, v.pixPerYard, v.cosF, v.sinF
 
 	local used = 0
 	for _, wp in ipairs(PC.Waypoints.GetAll()) do

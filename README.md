@@ -21,7 +21,8 @@ Mark a spot on the world map and it's automatically shared with your party:
 
 - **Shift-click** the map — temporary waypoint (expires after 15 minutes, shared with your party)
 - **Alt+click** the map — permanent waypoint (stays until you remove it, only on your map)
-- **Shift-click** one of your waypoints (on the map or compass) — remove it
+- **Shift-click** one of your waypoints (on the map, minimap or compass) — remove it
+- The same clicks work on the **minimap**: Shift-click for a temporary waypoint, Alt+click for a permanent one
 
 Waypoints show on both the world map and the compass HUD, for you and everyone in your party.
 
