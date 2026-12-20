@@ -833,11 +833,16 @@ function Quests.Init()
 	learnEv:SetScript("OnEvent", function() pcall(learnOnArrival) end)
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_CONTROL_GAINED",
-		"PLAYER_REGEN_ENABLED" }) do
+		"PLAYER_REGEN_ENABLED", "QUEST_ACCEPTED" }) do
 		pcall(ev.RegisterEvent, ev, e)
 	end
 	ev:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_ENABLED" then
+		if event == "QUEST_ACCEPTED" then
+			-- a new quest lands wherever the game puts it: sort it into place
+			if PC.db.options.sortQuestsByDistance then
+				C_Timer.After(1, function() Quests.SortTracker() end)
+			end
+		elseif event == "PLAYER_REGEN_ENABLED" then
 			if sortPending then
 				C_Timer.After(0.5, function()
 					local ok, changed = Quests.SortTracker()
