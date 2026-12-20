@@ -644,9 +644,39 @@ local function dungeonKey(name)
 	return (ALIASES[name] or name):lower()
 end
 
-local function inDungeon(questID, dungeon)
+-- The zone you're in (caves, buildings and city districts walk up to it).
+local function zoneMap()
+	local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	local guard = 0
+	while map and guard < 10 do
+		local info = C_Map.GetMapInfo(map)
+		if not info or info.mapType <= 3 or not info.parentMapID or info.parentMapID == 0 then break end
+		map = info.parentMapID
+		guard = guard + 1
+	end
+	return map
+end
+
+-- Outside dungeons, the quests of the zone you're in go to the top (then
+-- nearest first): a quest belongs to the zone when its quest log header is
+-- the zone's name. Returns the names that count as "here".
+local function hereKeys()
+	local dungeon = currentDungeon()
+	if dungeon then return { [dungeonKey(dungeon)] = true }, dungeon end
+	local keys, name = {}, nil
+	local map = zoneMap()
+	local info = map and C_Map.GetMapInfo(map)
+	if info and info.name then keys[dungeonKey(info.name)] = true; name = info.name end
+	for _, f in ipairs({ _G.GetRealZoneText, _G.GetZoneText }) do
+		local ok, z = pcall(f)
+		if ok and type(z) == "string" and z ~= "" then keys[dungeonKey(z)] = true; name = name or z end
+	end
+	return keys, name
+end
+
+local function isHere(questID, keys)
 	local header = questHeader(questID)
-	return header ~= nil and dungeonKey(header) == dungeonKey(dungeon)
+	return header ~= nil and keys[dungeonKey(header)] == true
 end
 
 local function questDistSq(id)
@@ -663,14 +693,14 @@ function Quests.SortTracker()
 		return false
 	end
 	sortPending = false
-	local dungeon = currentDungeon()
+	local keys = hereKeys()
 	local list = {}
 	for i = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
 		if id then
 			local wt = C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(id)
-			-- here = 0 for this dungeon's quests (top), 1 for everything else
-			local here = (dungeon and inDungeon(id, dungeon)) and 0 or 1
+			-- here = 0 for this zone's (or dungeon's) quests (top), 1 for everything else
+			local here = isHere(id, keys) and 0 or 1
 			list[#list + 1] = { id = id, d = questDistSq(id) or math.huge, i = i, wt = wt, here = here }
 		end
 	end
@@ -713,16 +743,7 @@ local function zoneNow()
 	-- top, walking out sorts by distance again.
 	local dungeon = currentDungeon()
 	if dungeon then return "dungeon:" .. dungeon end
-	local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-	-- walk up to the zone (caves, buildings and city districts belong to it)
-	local guard = 0
-	while map and guard < 10 do
-		local info = C_Map.GetMapInfo(map)
-		if not info or info.mapType <= 3 or not info.parentMapID or info.parentMapID == 0 then break end
-		map = info.parentMapID
-		guard = guard + 1
-	end
-	return map
+	return zoneMap()
 end
 
 local function autoSort()
@@ -796,8 +817,8 @@ local function addTrackerButton()
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetText("Sort quests by distance")
-		GameTooltip:AddLine("Puts the nearest tracked quest at the top. Inside a dungeon, that dungeon's "
-			.. "quests go to the top instead.", 1, 1, 1, true)
+		GameTooltip:AddLine("Puts the quests of the zone you're in at the top, nearest first, then the rest "
+			.. "by distance. Inside a dungeon, that dungeon's quests go to the top.", 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -870,13 +891,20 @@ end
 
 local function orderLines(ids, lines)
 	local dungeon = currentDungeon()
-	if dungeon then lines[#lines + 1] = "  inside dungeon: " .. dungeon .. " (its quests sort to the top)" end
+	local keys, hereName = hereKeys()
+	if dungeon then lines[#lines + 1] = "  inside dungeon: " .. dungeon .. " (its quests sort to the top)"
+	else
+		local k = {}
+		for name in pairs(keys) do k[#k + 1] = name end
+		lines[#lines + 1] = "  zone: " .. tostring(hereName) .. " (quests under the headers " .. table.concat(k, " / ")
+			.. " sort to the top)"
+	end
 	for i, id in ipairs(ids) do
 		local d, extra = distSq(id)
 		lines[#lines + 1] = string.format("  %d. [%d] %s  -  %s%s  header: %s%s", i, id, title(id),
 			d and string.format("%d yd", math.floor(math.sqrt(d) + 0.5)) or "no distance",
 			" (onContinent=" .. tostring(extra) .. ")", tostring(questHeader(id)),
-			(dungeon and inDungeon(id, dungeon)) and "  << this dungeon" or "")
+			isHere(id, keys) and (dungeon and "  << this dungeon" or "  << this zone") or "")
 	end
 end
 
