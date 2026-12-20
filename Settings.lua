@@ -210,6 +210,9 @@ local TABS = {
 				check("sortQuestsByDistance", "Sort tracked quests by distance when entering a zone",
 					"When you arrive in a new zone, the quest tracker on the right re-sorts itself: that zone's quests "
 					.. "first (the ones under its name in your quest log), nearest first, then the rest by distance. "
+					.. "Any of that zone's quests not on the tracker get tracked; if it's full (the game allows 25), "
+					.. "quests from elsewhere make room, the farthest first, and come back when you reach their zone. "
+					.. "It also re-sorts when you accept a quest. "
 					.. "On a flight path it waits until you land, and in combat until the fight is over. Quests the game "
 					.. "gives no location for go to the bottom of their group. Inside a dungeon, that dungeon's quests go to the top "
 					.. "instead (the game gives no distances there), and leaving it sorts by distance again. The "

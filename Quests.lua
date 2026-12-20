@@ -685,6 +685,48 @@ local function questDistSq(id)
 	return d
 end
 
+-- Makes sure every quest of the zone (or dungeon) you're in is on the
+-- tracker. The game tracks at most 25: when it's full, a quest from
+-- somewhere else makes room, the one with no distance or the farthest first.
+-- Untracked ones come back the same way when you reach their zone.
+local function trackHere(keys)
+	if not (C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
+	local max = (C_QuestLog.GetMaxNumQuestsCanWatch and C_QuestLog.GetMaxNumQuestsCanWatch())
+		or _G.MAX_WATCHABLE_QUESTS or 25
+	local watched, count = {}, 0
+	for i = 1, C_QuestLog.GetNumQuestWatches() do
+		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
+		if id then watched[id] = true; count = count + 1 end
+	end
+	-- this zone's quests from the quest log, and every quest's header
+	local want, headerOf, header = {}, {}, nil
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+		local e = C_QuestLog.GetInfo(i)
+		if e and e.isHeader then header = e.title
+		elseif e and e.questID and e.questID ~= 0 and not e.isHidden then
+			headerOf[e.questID] = header
+			if header and keys[dungeonKey(header)] and not watched[e.questID] then want[#want + 1] = e.questID end
+		end
+	end
+	if #want == 0 then return end
+	-- quests from elsewhere that can make room, worst first
+	local spare = {}
+	for id in pairs(watched) do
+		local h = headerOf[id]
+		if not (h and keys[dungeonKey(h)]) then spare[#spare + 1] = { id = id, d = questDistSq(id) or math.huge } end
+	end
+	table.sort(spare, function(a, b) return a.d > b.d end)
+	for _, id in ipairs(want) do
+		if count >= max then
+			local out = table.remove(spare, 1)
+			if not out then break end
+			pcall(C_QuestLog.RemoveQuestWatch, out.id)
+			count = count - 1
+		end
+		if pcall(C_QuestLog.AddQuestWatch, id) then count = count + 1 end
+	end
+end
+
 function Quests.SortTracker()
 	if not (C_QuestLog.GetNumQuestWatches and C_QuestLog.AddQuestWatch and C_QuestLog.RemoveQuestWatch
 		and C_QuestLog.GetDistanceSqToQuest) then return false end
@@ -694,6 +736,7 @@ function Quests.SortTracker()
 	end
 	sortPending = false
 	local keys = hereKeys()
+	pcall(trackHere, keys)
 	local list = {}
 	for i = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
@@ -817,8 +860,9 @@ local function addTrackerButton()
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetText("Sort quests by distance")
-		GameTooltip:AddLine("Puts the quests of the zone you're in at the top, nearest first, then the rest "
-			.. "by distance. Inside a dungeon, that dungeon's quests go to the top.", 1, 1, 1, true)
+		GameTooltip:AddLine("Tracks the quests of the zone you're in and puts them at the top, nearest first, "
+			.. "then the rest by distance. If the tracker is full, the farthest quests from elsewhere make room. "
+			.. "Inside a dungeon, that dungeon's quests go to the top.", 1, 1, 1, true)
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
