@@ -77,6 +77,19 @@ local function oursToSee(nodeFaction)
 	return true
 end
 
+-- Class-only flight points: the game's node list carries no class, so these
+-- go by name. Nighthaven's flight masters in Moonglade fly druids only; the
+-- plain "Moonglade" point is everyone's.
+local CLASS_ONLY = {
+	["nighthaven, moonglade"] = "DRUID",
+}
+local function classMaySee(name)
+	local need = CLASS_ONLY[name:lower()]
+	if not need then return true end
+	local _, myClass = UnitClass("player")
+	return myClass == need
+end
+
 -- Only run while a flight map is confirmed open -- NumTaxiNodes() and
 -- friends are taxi-frame-scoped globals, so calling them at the wrong time
 -- could silently read 0/garbage and corrupt the saved discovery set. Mirrors
@@ -234,6 +247,7 @@ function FlightPoints.NodesInMap(uiMapID)
 			if (x == nil or y == nil) and node.position.GetXY then x, y = node.position:GetXY() end
 			local named = type(node.name) == "string" and node.name ~= ""
 				and not node.name:find("^zzOLD") -- retired leftovers in the game's own list
+				and classMaySee(node.name)
 			local belongs = false
 			if named and x and y and inBounds(x) and inBounds(y) then
 				if node.name:find(",", 1, true) then
