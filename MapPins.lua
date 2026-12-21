@@ -555,13 +555,11 @@ function MapPins.Refresh()
 	end
 	releasePartyPinsUnused()
 
-	-- Flight points -- same zone-scoped rule as the compass: GetAll()
-	-- already only returns nodes on the player's CURRENT map (see
-	-- FlightPoints.lua), and this double-checks against the map ACTUALLY
-	-- open (which can be a different zone than the one you're standing in).
+	-- Flight points of whichever zone map is open, yours or not (the compass
+	-- only ever shows your own zone's). Continent maps get none.
 	flightPinUsed = 0
 	if PC.db.options.showFlightPathsMap then
-		for _, fp in ipairs(PC.FlightPoints.GetAll()) do
+		for _, fp in ipairs(PC.FlightPoints.ForMap(shownMapID)) do
 			if fp.uiMapID == shownMapID then
 				local pin = acquireFlightPin()
 				local sz = PC.db.options.mapFlightIconSize

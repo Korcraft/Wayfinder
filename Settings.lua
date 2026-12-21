@@ -130,7 +130,7 @@ local TABS = {
 					size("compassFlightIconSize", 40),
 				},
 				map = {
-					check("showFlightPathsMap", "Show", "Shows flight points in your current zone on the world map -- grey boot = "
+					check("showFlightPathsMap", "Show", "Shows the flight points of whichever zone map you open (not continent maps) -- grey boot = "
 						.. "already discovered, green boot = not yet discovered."),
 					size("mapFlightIconSize", 40),
 				},
@@ -138,20 +138,20 @@ local TABS = {
 			{ title = "Auction houses",
 				compass = { check("showAuctioneerCompass", "Show nearby", "Shows the auction house on the compass once you're "
 					.. "within the show distance below -- they're in nearly every zone, so showing them zone-wide would clutter the compass.") },
-				map = { check("showAuctioneerMap", "Show", "Shows the auction house in your current zone on the world map.") },
+				map = { check("showAuctioneerMap", "Show", "Shows the auction house on whichever zone map you open (not continent maps).") },
 			},
 			{ title = "Banks",
 				compass = { check("showBankCompass", "Show nearby", "Shows the bank on the compass once you're within the show distance below.") },
-				map = { check("showBankMap", "Show", "Shows the bank in your current zone on the world map.") },
+				map = { check("showBankMap", "Show", "Shows the bank on whichever zone map you open (not continent maps).") },
 			},
 			{ title = "Mailboxes",
 				compass = { check("showMailboxCompass", "Show the nearest", "Shows only the nearest mailbox on the compass, once you're "
 					.. "within the show distance below -- some cities have several.") },
-				map = { check("showMailboxMap", "Show", "Shows every mailbox in your current zone on the world map.") },
+				map = { check("showMailboxMap", "Show", "Shows mailboxes on whichever zone map you open (not continent maps): the nearest one in your own zone, all of them in other zones.") },
 			},
 			{ title = "Innkeepers",
 				compass = { check("showInnkeeperCompass", "Show nearby", "Shows the innkeeper on the compass once you're within the show distance below.") },
-				map = { check("showInnkeeperMap", "Show", "Shows the innkeeper in your current zone on the world map.") },
+				map = { check("showInnkeeperMap", "Show", "Shows the innkeeper on whichever zone map you open (not continent maps).") },
 			},
 			{ title = "Auction house, bank, mailbox and innkeeper icons",
 				compass = {

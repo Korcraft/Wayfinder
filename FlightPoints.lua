@@ -138,18 +138,21 @@ local MAX_NODES_IN_ONE_ZONE = 8
 -- Compass.lua/MapPins.lua for how showFlightPathsCompass/showFlightPathsMap
 -- separately gate whether these actually get drawn.
 function FlightPoints.GetAll()
+	return FlightPoints.ForMap(C_Map.GetBestMapForUnit("player"))
+end
+
+-- The flight points on any zone's map (the world map shows them for whatever
+-- zone is open, not just yours). Continent and world maps get none.
+function FlightPoints.ForMap(uiMapID)
 	local list = {}
-	if not (C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then return list end
+	if not (uiMapID and C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then return list end
 
-	local uiMapID = C_Map.GetBestMapForUnit("player")
-	if not uiMapID then return list end
-
-	-- The bounds check below only works on a zone-sized map. If the game
-	-- reports a continent or world map as your location, every flight point
-	-- on it lands inside 0-1, so show none rather than the whole network.
+	-- The bounds check below only works on a zone-sized map. On a continent
+	-- or world map every flight point lands inside 0-1, so show none rather
+	-- than the whole network.
 	local mapInfo = C_Map.GetMapInfo(uiMapID)
 	local zoneType = (Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
-	if mapInfo and type(mapInfo.mapType) == "number" and mapInfo.mapType < zoneType then
+	if not mapInfo or type(mapInfo.mapType) ~= "number" or mapInfo.mapType < zoneType then
 		return list
 	end
 
