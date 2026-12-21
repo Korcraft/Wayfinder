@@ -644,9 +644,8 @@ local function dungeonKey(name)
 	return (ALIASES[name] or name):lower()
 end
 
--- The zone you're in (caves, buildings and city districts walk up to it).
-local function zoneMap()
-	local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+-- The zone a map belongs to (caves, buildings and city districts walk up to it).
+local function zoneOf(map)
 	local guard = 0
 	while map and guard < 10 do
 		local info = C_Map.GetMapInfo(map)
@@ -657,12 +656,18 @@ local function zoneMap()
 	return map
 end
 
+-- The zone you're in.
+local function zoneMap()
+	return zoneOf(C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player"))
+end
+
 -- Outside dungeons, the quests of the zone you're in go to the top (then
 -- nearest first): a quest belongs to the zone when its quest log header is
--- the zone's name. Returns the names that count as "here".
+-- the zone's name, or a dungeon whose entrance is in the zone. Returns what
+-- counts as "here" ({ keys, zone, dungeon }) and its name.
 local function hereKeys()
 	local dungeon = currentDungeon()
-	if dungeon then return { [dungeonKey(dungeon)] = true }, dungeon end
+	if dungeon then return { keys = { [dungeonKey(dungeon)] = true }, dungeon = dungeon }, dungeon end
 	local keys, name = {}, nil
 	local map = zoneMap()
 	local info = map and C_Map.GetMapInfo(map)
@@ -671,15 +676,68 @@ local function hereKeys()
 		local ok, z = pcall(f)
 		if ok and type(z) == "string" and z ~= "" then keys[dungeonKey(z)] = true; name = name or z end
 	end
-	return keys, name
+	return { keys = keys, zone = map, entranceOf = {} }, name
 end
 
-local function isHere(questID, keys)
-	local header = questHeader(questID)
-	return header ~= nil and keys[dungeonKey(header)] == true
+-- The entrance of a dungeon header whose entrance is in the zone you're in, or nil.
+local function entranceHere(header, here)
+	if not (header and here.zone) then return nil end
+	local cached = here.entranceOf[header]
+	if cached ~= nil then return cached or nil end
+	local e = dungeonEntrance(header)
+	if not (e and e.mapID and zoneOf(e.mapID) == here.zone) then e = nil end
+	here.entranceOf[header] = e or false
+	return e
 end
 
-local function questDistSq(id)
+-- "zone" for a quest under the zone's header, "dungeon" for one of a dungeon
+-- in this zone (or the dungeon you're in), nil for anything else.
+local function headerHere(header, here)
+	if not header then return nil end
+	if here.keys[dungeonKey(header)] then return here.dungeon and "dungeon" or "zone" end
+	if entranceHere(header, here) then return "dungeon" end
+	return nil
+end
+
+local function isHere(questID, here)
+	return headerHere(questHeader(questID), here) ~= nil
+end
+
+-- Squared yards from you to a spot on a map, or nil.
+local function distSqTo(mapID, x, y)
+	local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, "player")
+	local px, py
+	if pos then px, py = pos:GetXY() end
+	if not (px and py) or (px == 0 and py == 0) then return nil end
+	if C_Map.GetMapWorldSize then
+		local ok, w, h = pcall(C_Map.GetMapWorldSize, mapID)
+		if ok and w and w > 0 and h and h > 0 then
+			local dx, dy = (px - x) * w, (py - y) * h
+			return dx * dx + dy * dy
+		end
+	end
+	if C_Map.GetWorldPosFromMapPos and CreateVector2D then
+		local ok1, c1, a = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(px, py))
+		local ok2, c2, b = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(x, y))
+		if ok1 and ok2 and a and b and c1 == c2 then
+			local ax, ay = a:GetXY()
+			local bx, by = b:GetXY()
+			return (ax - bx) ^ 2 + (ay - by) ^ 2
+		end
+	end
+	return nil
+end
+
+-- Squared yards to the quest. A quest of a dungeon in the zone you're in
+-- measures to the dungeon's entrance (when Wayfinder knows where it is).
+local function questDistSq(id, here)
+	if here and here.zone then
+		local e = entranceHere(questHeader(id), here)
+		if e and e.x and e.y then
+			local d = distSqTo(e.mapID, e.x, e.y)
+			if d then return d, "entrance" end
+		end
+	end
 	local ok, d = pcall(C_QuestLog.GetDistanceSqToQuest, id)
 	if not ok or type(d) ~= "number" or (_G.issecretvalue and _G.issecretvalue(d)) then return nil end
 	return d
@@ -689,7 +747,7 @@ end
 -- tracker. The game tracks at most 25: when it's full, a quest from
 -- somewhere else makes room, the one with no distance or the farthest first.
 -- Untracked ones come back the same way when you reach their zone.
-local function trackHere(keys)
+local function trackHere(here)
 	if not (C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
 	local max = (C_QuestLog.GetMaxNumQuestsCanWatch and C_QuestLog.GetMaxNumQuestsCanWatch())
 		or _G.MAX_WATCHABLE_QUESTS or 25
@@ -705,7 +763,7 @@ local function trackHere(keys)
 		if e and e.isHeader then header = e.title
 		elseif e and e.questID and e.questID ~= 0 and not e.isHidden then
 			headerOf[e.questID] = header
-			if header and keys[dungeonKey(header)] and not watched[e.questID] then want[#want + 1] = e.questID end
+			if headerHere(header, here) and not watched[e.questID] then want[#want + 1] = e.questID end
 		end
 	end
 	if #want == 0 then return end
@@ -713,7 +771,7 @@ local function trackHere(keys)
 	local spare = {}
 	for id in pairs(watched) do
 		local h = headerOf[id]
-		if not (h and keys[dungeonKey(h)]) then spare[#spare + 1] = { id = id, d = questDistSq(id) or math.huge } end
+		if not headerHere(h, here) then spare[#spare + 1] = { id = id, d = questDistSq(id) or math.huge } end
 	end
 	table.sort(spare, function(a, b) return a.d > b.d end)
 	for _, id in ipairs(want) do
@@ -735,16 +793,16 @@ function Quests.SortTracker()
 		return false
 	end
 	sortPending = false
-	local keys = hereKeys()
-	pcall(trackHere, keys)
+	local here = hereKeys()
+	pcall(trackHere, here)
 	local list = {}
 	for i = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
 		if id then
 			local wt = C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(id)
 			-- here = 0 for this zone's (or dungeon's) quests (top), 1 for everything else
-			local here = isHere(id, keys) and 0 or 1
-			list[#list + 1] = { id = id, d = questDistSq(id) or math.huge, i = i, wt = wt, here = here }
+			local top = isHere(id, here) and 0 or 1
+			list[#list + 1] = { id = id, d = questDistSq(id, here) or math.huge, i = i, wt = wt, here = top }
 		end
 	end
 	if #list < 2 then return true, false end
@@ -860,7 +918,8 @@ local function addTrackerButton()
 	b:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:SetText("Sort quests by distance")
-		GameTooltip:AddLine("Tracks the quests of the zone you're in and puts them at the top, nearest first, "
+		GameTooltip:AddLine("Tracks the quests of the zone you're in (and of dungeons whose entrance is in it, "
+			.. "measured to the entrance) and puts them at the top, nearest first, "
 			.. "then the rest by distance. If the tracker is full, the farthest quests from elsewhere make room. "
 			.. "Inside a dungeon, that dungeon's quests go to the top.", 1, 1, 1, true)
 		GameTooltip:Show()
@@ -940,20 +999,24 @@ end
 
 local function orderLines(ids, lines)
 	local dungeon = currentDungeon()
-	local keys, hereName = hereKeys()
+	local here, hereName = hereKeys()
 	if dungeon then lines[#lines + 1] = "  inside dungeon: " .. dungeon .. " (its quests sort to the top)"
 	else
 		local k = {}
-		for name in pairs(keys) do k[#k + 1] = name end
+		for name in pairs(here.keys) do k[#k + 1] = name end
 		lines[#lines + 1] = "  zone: " .. tostring(hereName) .. " (quests under the headers " .. table.concat(k, " / ")
-			.. " sort to the top)"
+			.. ", and dungeons whose entrance is in this zone, sort to the top)"
 	end
 	for i, id in ipairs(ids) do
 		local d, extra = distSq(id)
+		local ed, via = questDistSq(id, here)
+		if via == "entrance" then d, extra = ed, "dungeon entrance" end
+		local kind = headerHere(questHeader(id), here)
 		lines[#lines + 1] = string.format("  %d. [%d] %s  -  %s%s  header: %s%s", i, id, title(id),
 			d and string.format("%d yd", math.floor(math.sqrt(d) + 0.5)) or "no distance",
-			" (onContinent=" .. tostring(extra) .. ")", tostring(questHeader(id)),
-			isHere(id, keys) and (dungeon and "  << this dungeon" or "  << this zone") or "")
+			" (" .. (via == "entrance" and "to the dungeon entrance" or "onContinent=" .. tostring(extra)) .. ")",
+			tostring(questHeader(id)),
+			kind == "dungeon" and "  << this dungeon" or kind == "zone" and "  << this zone" or "")
 	end
 end
 

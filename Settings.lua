@@ -209,7 +209,8 @@ local TABS = {
 			{ title = "Quest tracker", full = {
 				check("sortQuestsByDistance", "Sort tracked quests by distance when entering a zone",
 					"When you arrive in a new zone, the quest tracker on the right re-sorts itself: that zone's quests "
-					.. "first (the ones under its name in your quest log), nearest first, then the rest by distance. "
+					.. "first (the ones under its name in your quest log, plus quests for dungeons whose entrance is in "
+					.. "that zone, measured to the entrance), nearest first, then the rest by distance. "
 					.. "Any of that zone's quests not on the tracker get tracked; if it's full (the game allows 25), "
 					.. "quests from elsewhere make room, the farthest first, and come back when you reach their zone. "
 					.. "It also re-sorts when you accept a quest. "
