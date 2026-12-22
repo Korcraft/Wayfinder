@@ -699,8 +699,31 @@ local function headerHere(header, here)
 	return nil
 end
 
+-- A header that isn't a place: a class ("Hunter"), a profession, "Seasonal"...
+local function notAPlace(header)
+	return header ~= nil and not mapNamed(header) and not dungeonEntrance(header)
+end
+
+-- For quests under such a header: is it in the zone you're in, going by the
+-- game's map for the quest or its marker on this zone's map?
+local function questInZone(questID, here)
+	if not here.zone then return false end
+	local m = getQuestUiMapID(questID)
+	if m and zoneOf(m) == here.zone then return true end
+	if here.pois == nil then here.pois = buildPOICache(here.zone) or false end
+	return here.pois and here.pois[questID] ~= nil or false
+end
+
+-- headerHere plus quests under a non-place header that are in this zone.
+local function questHere(questID, header, here)
+	local kind = headerHere(header, here)
+	if kind then return kind end
+	if notAPlace(header) and questInZone(questID, here) then return "zone" end
+	return nil
+end
+
 local function isHere(questID, here)
-	return headerHere(questHeader(questID), here) ~= nil
+	return questHere(questID, questHeader(questID), here) ~= nil
 end
 
 -- Squared yards from you to a spot on a map, or nil.
@@ -749,7 +772,7 @@ end
 -- Untracked ones come back the same way when you reach their zone.
 -- wanted(questID, header) picks the quests to track (default: this zone's).
 local function trackHere(here, wanted)
-	wanted = wanted or function(_, h) return headerHere(h, here) end
+	wanted = wanted or function(id, h) return questHere(id, h, here) end
 	if not (C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
 	local max = (C_QuestLog.GetMaxNumQuestsCanWatch and C_QuestLog.GetMaxNumQuestsCanWatch())
 		or _G.MAX_WATCHABLE_QUESTS or 25
@@ -1080,7 +1103,7 @@ local function orderLines(ids, lines)
 		local d, extra = distSq(id)
 		local ed, via = questDistSq(id, here)
 		if via == "entrance" then d, extra = ed, "dungeon entrance" end
-		local kind = headerHere(questHeader(id), here)
+		local kind = questHere(id, questHeader(id), here)
 		lines[#lines + 1] = string.format("  %d. [%d] %s  -  %s%s  header: %s%s", i, id, title(id),
 			d and string.format("%d yd", math.floor(math.sqrt(d) + 0.5)) or "no distance",
 			" (" .. (via == "entrance" and "to the dungeon entrance" or "onContinent=" .. tostring(extra)) .. ")",
