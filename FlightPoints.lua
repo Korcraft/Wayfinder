@@ -83,7 +83,16 @@ end
 local CLASS_ONLY = {
 	["nighthaven, moonglade"] = "DRUID",
 }
+-- Eastern Plaguelands' world-PvP tower nodes: in the game's list, but never
+-- a flight point you discover (only a ride while your side holds the tower).
+local NOT_DISCOVERABLE = {
+	["crown guard tower, eastern plaguelands"] = true,
+	["eastwall tower, eastern plaguelands"] = true,
+	["northpass tower, eastern plaguelands"] = true,
+	["plaguewood tower, eastern plaguelands"] = true,
+}
 local function classMaySee(name)
+	if NOT_DISCOVERABLE[name:lower()] then return false end
 	local need = CLASS_ONLY[name:lower()]
 	if not need then return true end
 	local _, myClass = UnitClass("player")
