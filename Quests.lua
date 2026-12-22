@@ -747,7 +747,9 @@ end
 -- tracker. The game tracks at most 25: when it's full, a quest from
 -- somewhere else makes room, the one with no distance or the farthest first.
 -- Untracked ones come back the same way when you reach their zone.
-local function trackHere(here)
+-- wanted(questID, header) picks the quests to track (default: this zone's).
+local function trackHere(here, wanted)
+	wanted = wanted or function(_, h) return headerHere(h, here) end
 	if not (C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then return end
 	local max = (C_QuestLog.GetMaxNumQuestsCanWatch and C_QuestLog.GetMaxNumQuestsCanWatch())
 		or _G.MAX_WATCHABLE_QUESTS or 25
@@ -763,7 +765,7 @@ local function trackHere(here)
 		if e and e.isHeader then header = e.title
 		elseif e and e.questID and e.questID ~= 0 and not e.isHidden then
 			headerOf[e.questID] = header
-			if headerHere(header, here) and not watched[e.questID] then want[#want + 1] = e.questID end
+			if wanted(e.questID, header) and not watched[e.questID] then want[#want + 1] = e.questID end
 		end
 	end
 	if #want == 0 then return end
@@ -771,7 +773,7 @@ local function trackHere(here)
 	local spare = {}
 	for id in pairs(watched) do
 		local h = headerOf[id]
-		if not headerHere(h, here) then spare[#spare + 1] = { id = id, d = questDistSq(id) or math.huge } end
+		if not wanted(id, h) then spare[#spare + 1] = { id = id, d = questDistSq(id) or math.huge } end
 	end
 	table.sort(spare, function(a, b) return a.d > b.d end)
 	for _, id in ipairs(want) do
@@ -785,24 +787,53 @@ local function trackHere(here)
 	end
 end
 
-function Quests.SortTracker()
+-- Ready to hand in: objectives done (or a quest with none to do).
+local function readyToTurnIn(id)
+	for _, f in ipairs({ C_QuestLog.ReadyForTurnIn, C_QuestLog.IsComplete }) do
+		if f then
+			local ok, v = pcall(f, id)
+			if ok and v == true then return true end
+		end
+	end
+	return false
+end
+
+-- mode "turnin" (the check-mark button): every quest ready to hand in gets
+-- tracked and goes to the top, nearest first; everything else follows by
+-- distance alone. Otherwise (zone changes, the circle-arrow): this zone's
+-- quests first.
+local pendingMode
+function Quests.SortTracker(mode)
 	if not (C_QuestLog.GetNumQuestWatches and C_QuestLog.AddQuestWatch and C_QuestLog.RemoveQuestWatch
 		and C_QuestLog.GetDistanceSqToQuest) then return false end
 	if InCombatLockdown() or UnitOnTaxi("player") then
 		sortPending = true
+		pendingMode = mode
 		return false
 	end
 	sortPending = false
+	pendingMode = nil
 	local here = hereKeys()
-	pcall(trackHere, here)
+	if mode == "turnin" then
+		pcall(trackHere, here, function(id) return readyToTurnIn(id) end)
+	else
+		pcall(trackHere, here)
+	end
 	local list = {}
 	for i = 1, C_QuestLog.GetNumQuestWatches() do
 		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(i)
 		if id then
 			local wt = C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(id)
-			-- here = 0 for this zone's (or dungeon's) quests (top), 1 for everything else
-			local top = isHere(id, here) and 0 or 1
-			list[#list + 1] = { id = id, d = questDistSq(id, here) or math.huge, i = i, wt = wt, here = top }
+			local top, d
+			if mode == "turnin" then
+				-- 0 = ready to hand in (top), 1 = the rest; plain distance (a
+				-- finished dungeon quest is handed in outside, not at the entrance)
+				top, d = readyToTurnIn(id) and 0 or 1, questDistSq(id)
+			else
+				-- 0 for this zone's (or dungeon's) quests (top), 1 for everything else
+				top, d = isHere(id, here) and 0 or 1, questDistSq(id, here)
+			end
+			list[#list + 1] = { id = id, d = d or math.huge, i = i, wt = wt, here = top }
 		end
 	end
 	if #list < 2 then return true, false end
@@ -876,8 +907,22 @@ local function addTrackerButton()
 	rot:SetDuration(0.5)
 	rot:SetSmoothing("IN_OUT")
 
+	-- The check mark, left of the circle-arrow: hand-ins first.
+	local c = CreateFrame("Button", "WayfinderTrackerTurnInButton", header)
+	c:SetSize(16, 16)
+	c:SetPoint("RIGHT", b, "LEFT", -4, 0)
+	c:SetNormalTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+	c:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+	local pop = c:CreateAnimationGroup()
+	local grow = pop:CreateAnimation("Scale")
+	grow:SetTarget(c:GetNormalTexture())
+	grow:SetScale(1.4, 1.4); grow:SetDuration(0.15); grow:SetOrder(1)
+	local shrink = pop:CreateAnimation("Scale")
+	shrink:SetTarget(c:GetNormalTexture())
+	shrink:SetScale(1 / 1.4, 1 / 1.4); shrink:SetDuration(0.15); shrink:SetOrder(2)
+
 	local note = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	note:SetPoint("RIGHT", b, "LEFT", -4, 0)
+	note:SetPoint("RIGHT", c, "LEFT", -4, 0)
 	note:SetAlpha(0)
 	local fade = note:CreateAnimationGroup()
 	local hold = fade:CreateAnimation("Alpha")
@@ -925,7 +970,31 @@ local function addTrackerButton()
 		GameTooltip:Show()
 	end)
 	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+	c:SetScript("OnClick", function()
+		pop:Stop()
+		pop:Play()
+		local ok, changed = Quests.SortTracker("turnin")
+		if ok then
+			showResult(changed)
+		elseif InCombatLockdown() then
+			Quests.flashAfterCombat = true
+			flash("In combat", 1, 0.5, 0.25)
+		else
+			flash("On a flight", 1, 0.5, 0.25)
+		end
+	end)
+	c:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		GameTooltip:SetText("Hand-ins first")
+		GameTooltip:AddLine("Tracks every quest in your quest log that's ready to hand in and puts them at the top, "
+			.. "nearest first, then all the other quests by distance. If the tracker is full, the farthest "
+			.. "unfinished quests make room. Entering a new zone sorts by zone again.", 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	c:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	Quests.sortButton = b
+	Quests.turnInButton = c
 end
 
 function Quests.Init()
@@ -948,7 +1017,7 @@ function Quests.Init()
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			if sortPending then
 				C_Timer.After(0.5, function()
-					local ok, changed = Quests.SortTracker()
+					local ok, changed = Quests.SortTracker(pendingMode)
 					-- pressed the button mid-fight: show the result now
 					if ok and Quests.flashAfterCombat and Quests.showSortResult then
 						Quests.showSortResult(changed)
