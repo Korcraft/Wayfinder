@@ -63,6 +63,7 @@ A full settings panel under **Options > AddOns > Wayfinder**, with independent C
 /wf fav <name>     - add someone to Wayfinder (or /wf fav with them targeted)
 /wf fav remove <name> - remove a Wayfinder connection
 /wf fav list       - list your connections
+/wf flightcount    - list the flight points you have and don't have on each continent
 ```
 
 A few `/wf ...check` commands print diagnostic info for quests/flight points/locations/your corpse if something doesn't seem to be showing up right.

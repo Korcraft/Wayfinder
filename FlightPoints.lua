@@ -480,6 +480,57 @@ function FlightPoints.ZoneReport()
 	showCopyableText("Wayfinder flight zones", table.concat(lines, "\n"))
 end
 
+-- /wf flightcount -- every flight point of your faction on each continent,
+-- split into the ones you've found and the ones you haven't. "Found" is what
+-- the flight map said the last time you opened one, so it works from anywhere.
+function FlightPoints.CountReport()
+	local lines = {}
+	local function add(s) lines[#lines + 1] = s end
+	local found = foundSet()
+	local faction = UnitFactionGroup("player") or "your faction"
+	add("Wayfinder flight points (" .. faction .. "), " .. date("%Y-%m-%d %H:%M"))
+	add("Found = what the flight map showed the last time you opened one.")
+	add("")
+	if not next(found) then
+		add("No flight map seen yet on this character: talk to any flight master once, then run this again.")
+		add("")
+	end
+	if not (C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then
+		add("Missing API: C_TaxiMap.GetTaxiNodesForMap.")
+	else
+		local totalHave, totalAll = 0, 0
+		for _, continent in ipairs(allContinents()) do
+			local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, continent.mapID)
+			local have, missing, seen = {}, {}, {}
+			if ok and type(nodes) == "table" then
+				for _, node in ipairs(nodes) do
+					local name = type(node) == "table" and node.name
+					if type(name) == "string" and name ~= "" and not name:find("^zzOLD")
+						and not seen[name:lower()] and oursToSee(node.faction) and classMaySee(name) then
+						seen[name:lower()] = true
+						if found[name:lower()] then have[#have + 1] = name else missing[#missing + 1] = name end
+					end
+				end
+			end
+			if #have + #missing > 0 then
+				table.sort(have)
+				table.sort(missing)
+				totalHave, totalAll = totalHave + #have, totalAll + #have + #missing
+				add(string.format("=== %s: %d of %d found ===", tostring(continent.name), #have, #have + #missing))
+				add("Have (" .. #have .. "):")
+				for _, n in ipairs(have) do add("  + " .. n) end
+				if #have == 0 then add("  (none)") end
+				add("Don't have (" .. #missing .. "):")
+				for _, n in ipairs(missing) do add("  - " .. n) end
+				if #missing == 0 then add("  (none, all found!)") end
+				add("")
+			end
+		end
+		add(string.format("Total: %d of %d found", totalHave, totalAll))
+	end
+	showCopyableText("Wayfinder flight points", table.concat(lines, "\n"))
+end
+
 function FlightPoints.Init()
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs({ "TAXIMAP_OPENED", "TAXIMAP_CLOSED", "TAXI_NODE_STATUS_CHANGED" }) do
