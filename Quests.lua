@@ -86,11 +86,30 @@ end
 -- via /wf questcheck, not guessed). NOTE: GetNextWaypoint returns
 -- (uiMapID, x, y) -- map ID FIRST -- unlike GetNextWaypointForMap's (x, y).
 -- Getting that order backwards was the bug in the first version of this.
+-- A spot on map `from` as a spot on map `to` (a cave, a subzone or the zone
+-- around it), or nil if it isn't on `to`. Same conversion as
+-- PartyTracker's Fav.PositionOn.
+local function convertSpot(from, x, y, to)
+	if from == to then return x, y end
+	if not (from and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+	local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, from, CreateVector2D(x, y))
+	if not (ok and cont and world) then return nil end
+	local ok2, _, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, world, to)
+	if not (ok2 and pos) then return nil end
+	local cx, cy = pos:GetXY()
+	if cx and cy and cx >= 0 and cx <= 1 and cy >= 0 and cy <= 1 then return cx, cy end
+	return nil
+end
+
 local function findPosition(questID, uiMapID, poiCache)
 	if C_QuestLog.GetNextWaypoint then
+		-- The next objective can be given on another map than yours (the
+		-- zone while you're in a subzone, or the other way round): convert it
+		-- rather than drop it and fall back to the quest's older map marker.
 		local ok, wpMapID, x, y = pcall(C_QuestLog.GetNextWaypoint, questID)
-		if ok and wpMapID == uiMapID and x and y then
-			return x, y
+		if ok and wpMapID and x and y then
+			local cx, cy = convertSpot(wpMapID, x, y, uiMapID)
+			if cx then return cx, cy end
 		end
 	end
 
@@ -614,6 +633,89 @@ function Quests.ZoneTest()
 		PC.ShowCopyableText("Wayfinder quest zone test - ERROR",
 			"The test hit an error:\n\n" .. tostring(err) .. "\n\n" .. (debugstack and debugstack() or ""))
 	end
+end
+
+-- ---------------------------------------------------------------------------
+-- /wf focuswatch: records where the game says the focused quest is
+-- ---------------------------------------------------------------------------
+-- Run it, do the quest, run it again: a window lists every change, every
+-- half second, in what the game reports for the focused quest (its next
+-- waypoint, every map marker it has on your map, its objectives) and the spot
+-- the compass picked. For quests whose compass marker doesn't move on to the
+-- next objective.
+local watchFrame, watchLines, watchLast, watchStart
+
+local function fmtXY(x, y)
+	if not (x and y) then return "none" end
+	return string.format("%.1f, %.1f", x * 100, y * 100)
+end
+
+local function focusSnapshot()
+	local id = getFocusedQuestID()
+	if not id then return "no quest focused" end
+	local map = C_Map.GetBestMapForUnit("player")
+	local t = { "quest " .. id .. " (" .. tostring(C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(id)) .. "), you on map " .. tostring(map) }
+
+	if C_QuestLog.GetNextWaypoint then
+		local ok, wm, wx, wy = pcall(C_QuestLog.GetNextWaypoint, id)
+		t[#t + 1] = "  next waypoint: " .. (ok and wm and ("map " .. tostring(wm) .. " at " .. fmtXY(wx, wy)) or "none")
+	end
+	if C_QuestLog.GetNextWaypointForMap and map then
+		local ok, wx, wy = pcall(C_QuestLog.GetNextWaypointForMap, id, map)
+		t[#t + 1] = "  next waypoint on your map: " .. (ok and fmtXY(wx, wy) or "none")
+	end
+	local n = 0
+	if C_QuestLog.GetQuestsOnMap and map then
+		local ok, pois = pcall(C_QuestLog.GetQuestsOnMap, map)
+		for _, p in ipairs(ok and pois or {}) do
+			if p.questID == id then
+				n = n + 1
+				local extra = {}
+				for k, v in pairs(p) do
+					if k ~= "questID" and k ~= "x" and k ~= "y" and type(v) ~= "table" then extra[#extra + 1] = k .. "=" .. tostring(v) end
+				end
+				table.sort(extra)
+				t[#t + 1] = "  map marker " .. n .. ": " .. fmtXY(p.x, p.y) .. (#extra > 0 and ("  " .. table.concat(extra, ", ")) or "")
+			end
+		end
+	end
+	if n == 0 then t[#t + 1] = "  map markers on your map: none" end
+	if C_QuestLog.GetQuestObjectives then
+		local ok, objs = pcall(C_QuestLog.GetQuestObjectives, id)
+		for i, o in ipairs(ok and objs or {}) do
+			t[#t + 1] = string.format("  objective %d: %s%s", i, tostring(o.text), o.finished and " (done)" or "")
+		end
+	end
+	local x, y = map and findPosition(id, map, buildPOICache(map))
+	t[#t + 1] = "  compass points at: " .. fmtXY(x, y)
+	return table.concat(t, "\n")
+end
+
+local function focusWatchStop()
+	watchFrame:SetScript("OnUpdate", nil)
+	watchLines[#watchLines + 1] = string.format("\n[%.1fs] stopped", GetTime() - watchStart)
+	PC.ShowCopyableText("Wayfinder focus watch", table.concat(watchLines, "\n"))
+	watchLines = nil
+end
+
+function Quests.FocusWatch()
+	watchFrame = watchFrame or CreateFrame("Frame")
+	if watchLines then return focusWatchStop() end
+	watchLines, watchLast, watchStart = {}, nil, GetTime()
+	print("|cff33ff99Wayfinder|r focus watch started. Do the quest, then type /wf focuswatch again to see the log.")
+	local acc = 0
+	watchFrame:SetScript("OnUpdate", function(_, elapsed)
+		acc = acc + elapsed
+		if acc < 0.5 then return end
+		acc = 0
+		local ok, snap = pcall(focusSnapshot)
+		if not ok then snap = "error: " .. tostring(snap) end
+		if snap ~= watchLast then
+			watchLast = snap
+			watchLines[#watchLines + 1] = string.format("[%.1fs]\n%s", GetTime() - watchStart, snap)
+			if #watchLines >= 200 then focusWatchStop() end
+		end
+	end)
 end
 
 -- ---------------------------------------------------------------------------

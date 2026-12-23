@@ -216,6 +216,7 @@ local function printHelp()
 	print("  /wf facingcheck    - 10-second live test of which facing sources work here (turn while it runs)")
 	print("  /wf questcheck     - print exactly why quests are/aren't showing on the compass")
 	print("  /wf questzone      - test window: where the game says your focused quest is")
+	print("  /wf focuswatch     - start/stop: log where the game points for your focused quest")
 	print("  /wf flightcount    - window listing the flight points you have and don't have, per continent")
 	print("  /wf flightcheck    - print exactly what flight points are returned for your current zone")
 	print("  /wf flightzones    - test the flight point zone filter on every zone of every continent")
@@ -348,6 +349,8 @@ SlashCmdList.WAYFINDER = function(msg)
 		if PC.Quests then PC.Quests.Debug() end
 	elseif cmd == "questzone" then
 		if PC.Quests and PC.Quests.ZoneTest then PC.Quests.ZoneTest() end
+	elseif cmd == "focuswatch" then
+		if PC.Quests and PC.Quests.FocusWatch then PC.Quests.FocusWatch() end
 	elseif cmd == "flightcount" then
 		if PC.FlightPoints and PC.FlightPoints.CountReport then PC.FlightPoints.CountReport() end
 	elseif cmd == "flightzones" then
