@@ -24,23 +24,23 @@
 -- FOCUSED (super-tracked -- Blizzard's own single-quest concept, the one
 -- that gets the on-screen directional arrow), that one quest is shown
 -- INSTEAD of the tracked set, ignoring tracked status entirely -- not
--- alongside it. C_SuperTrack.GetSuperTrackedQuestID/IsSuperTrackingQuest/
--- SetSuperTrackedQuestID are confirmed real and used this exact way by
--- QuestTogether on this client (including passing questID 0 to clear it).
+-- alongside it. C_SuperTrack.GetSuperTrackedQuestID/SetSuperTrackedQuestID
+-- are confirmed real and used this exact way by QuestTogether on this client
+-- (including passing questID 0 to clear it).
 
 local PC = Wayfinder
 PC.Quests = PC.Quests or {}
 local Quests = PC.Quests
 
 -- Returns the one focused (super-tracked) quest ID, or nil if none.
+-- Asks only for the quest, as Blizzard's own quest tracker does: the game
+-- can super-track other kinds of things on top (a map waypoint, a map pin,
+-- ...) while the quest stays focused. IsSuperTrackingQuest() isn't asked:
+-- its meaning then is undocumented, and Blizzard's own UI never calls it.
 local function getFocusedQuestID()
-	if not (C_SuperTrack and C_SuperTrack.IsSuperTrackingQuest and C_SuperTrack.GetSuperTrackedQuestID) then
-		return nil
-	end
-	local ok, tracking = pcall(C_SuperTrack.IsSuperTrackingQuest)
-	if not ok or not tracking then return nil end
-	local ok2, focusedID = pcall(C_SuperTrack.GetSuperTrackedQuestID)
-	if ok2 then return focusedID end
+	if not (C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID) then return nil end
+	local ok, focusedID = pcall(C_SuperTrack.GetSuperTrackedQuestID)
+	if ok and focusedID and focusedID ~= 0 then return focusedID end
 	return nil
 end
 
