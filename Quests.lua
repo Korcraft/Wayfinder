@@ -223,7 +223,10 @@ local DUNGEONS = {
 	["Scholomance"] = { zone = "Western Plaguelands" },
 	["Stratholme"] = { zone = "Eastern Plaguelands" },
 	-- Blackrock Depths / Spire: no source said which side of the mountain;
-	-- learned when you walk in.
+	-- learned when you walk in, or taken from another quest of the same
+	-- dungeon that has a map marker in your zone (see entranceHere).
+	["Blackrock Depths"] = {}, ["Blackrock Spire"] = {},
+	["Lower Blackrock Spire"] = {}, ["Upper Blackrock Spire"] = {},
 }
 -- Other names the same dungeon goes by (quest log headers, wings).
 local ALIASES = {
@@ -258,7 +261,7 @@ local function dungeonEntrance(name)
 	end
 	for _, n in ipairs(names) do
 		local d = DUNGEONS[n]
-		local id = d and mapNamed(d.zone)
+		local id = d and d.zone and mapNamed(d.zone)
 		if id then return { mapID = id, x = d.x, y = d.y } end
 	end
 	-- Last resort: the Dungeon Journal addon (ForeverDungeonJournal, by Exehn),
@@ -990,6 +993,36 @@ local function hereKeys()
 	return { keys = keys, zone = map, entranceOf = {} }, name
 end
 
+-- A name Wayfinder knows as a dungeon (its list, aliases, wings, learned).
+local function isDungeonName(name)
+	if not name then return false end
+	for _, n in ipairs({ name, ALIASES[name], baseName(name) }) do
+		if n and (DUNGEONS[n] or learned()[n]) then return true end
+	end
+	return false
+end
+
+-- The player's report, 2026-12-24: of three Blackrock Depths quests, the two
+-- with a map marker in Burning Steppes went to the top and the one without
+-- ("Travel to Blackrock Mountain...") sank to 8th. The game's marker for one
+-- quest of a dungeon sits at its entrance, so it stands in for the entrance
+-- for every quest under that dungeon's header, when nothing better is known.
+local function markerEntrance(header, here)
+	if not here.zone then return nil end
+	if here.pois == nil then here.pois = buildPOICache(here.zone) or false end
+	if not here.pois then return nil end
+	local current
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+		local e = C_QuestLog.GetInfo(i)
+		if e and e.isHeader then current = e.title
+		elseif e and current == header and e.questID then
+			local poi = here.pois[e.questID]
+			if poi and poi.x and poi.y then return { mapID = here.zone, x = poi.x, y = poi.y } end
+		end
+	end
+	return nil
+end
+
 -- The entrance of a dungeon header whose entrance is in the zone you're in, or nil.
 local function entranceHere(header, here)
 	if not (header and here.zone) then return nil end
@@ -997,6 +1030,7 @@ local function entranceHere(header, here)
 	if cached ~= nil then return cached or nil end
 	local e = dungeonEntrance(header)
 	if not (e and e.mapID and zoneOf(e.mapID) == here.zone) then e = nil end
+	if not e and isDungeonName(header) then e = markerEntrance(header, here) end
 	here.entranceOf[header] = e or false
 	return e
 end
