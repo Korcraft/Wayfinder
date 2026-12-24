@@ -334,6 +334,205 @@ local function questPlaceFromHeader(questID)
 	return nil
 end
 
+-- ---------------------------------------------------------------------------
+-- Places named in the quest's own text
+-- ---------------------------------------------------------------------------
+-- The player's report, 2026-12-24: "The True Masters" sits under the Burning
+-- Steppes header (where it was given) and the game gives it no map, so the
+-- compass said Burning Steppes, but the objective is "Advice from Lady
+-- Prestor", in Stormwind. So before falling back to the header, read the
+-- quest's objectives (and its "Speak with..." summary when the game gives it)
+-- for a place Wayfinder recognises:
+--   * an NPC you've talked to (learned below: where you stood, so a spot)
+--   * a well-known NPC from the list below (zone only)
+--   * a town (zone only) or a zone named outright
+-- The earliest name in the text wins; at the same spot, the longer name.
+
+-- Famous quest NPCs whose home zone is beyond doubt. Zone names, looked up as
+-- maps at runtime. Anyone else is learned when you talk to them.
+local NPC_ZONES = {
+	["Highlord Bolvar Fordragon"] = "Stormwind City", ["Bolvar Fordragon"] = "Stormwind City",
+	["Lady Katrana Prestor"] = "Stormwind City", ["Lady Prestor"] = "Stormwind City",
+	["Count Remington Ridgewell"] = "Stormwind City", ["Milton Sheaf"] = "Stormwind City",
+	["Baros Alexston"] = "Stormwind City", ["Major Samuelson"] = "Stormwind City",
+	["King Magni Bronzebeard"] = "Ironforge", ["Magni Bronzebeard"] = "Ironforge",
+	["High Tinker Mekkatorque"] = "Ironforge", ["Royal Historian Archesonus"] = "Ironforge",
+	["Prospector Stormpike"] = "Ironforge", ["Historian Karnik"] = "Ironforge",
+	["Tyrande Whisperwind"] = "Darnassus", ["Arch Druid Fandral Staghelm"] = "Darnassus",
+	["Fandral Staghelm"] = "Darnassus",
+	["Warchief Thrall"] = "Orgrimmar", ["Thrall"] = "Orgrimmar",
+	["Lady Sylvanas Windrunner"] = "Undercity", ["Sylvanas Windrunner"] = "Undercity",
+	["Varimathras"] = "Undercity", ["Bethor Iceshard"] = "Undercity",
+	["Cairne Bloodhoof"] = "Thunder Bluff", ["Magatha Grimtotem"] = "Thunder Bluff",
+}
+
+-- Towns and short names quest text uses for a zone.
+local TOWNS = {
+	["Stormwind"] = "Stormwind City", ["Goldshire"] = "Elwynn Forest",
+	["Sentinel Hill"] = "Westfall", ["Lakeshire"] = "Redridge Mountains",
+	["Darkshire"] = "Duskwood", ["Booty Bay"] = "Stranglethorn Vale",
+	["Thelsamar"] = "Loch Modan", ["Menethil Harbor"] = "Wetlands",
+	["Southshore"] = "Hillsbrad Foothills", ["Tarren Mill"] = "Hillsbrad Foothills",
+	["Aerie Peak"] = "The Hinterlands", ["Refuge Pointe"] = "Arathi Highlands",
+	["Hammerfall"] = "Arathi Highlands", ["Kargath"] = "Badlands",
+	["Thorium Point"] = "Searing Gorge", ["Morgan's Vigil"] = "Burning Steppes",
+	["Flame Crest"] = "Burning Steppes", ["Nethergarde Keep"] = "Blasted Lands",
+	["Stonard"] = "Swamp of Sorrows", ["Grom'gol"] = "Stranglethorn Vale",
+	["Chillwind Camp"] = "Western Plaguelands", ["Light's Hope Chapel"] = "Eastern Plaguelands",
+	["The Sepulcher"] = "Silverpine Forest", ["Brill"] = "Tirisfal Glades",
+	["Kharanos"] = "Dun Morogh", ["Auberdine"] = "Darkshore",
+	["Astranaar"] = "Ashenvale", ["Splintertree Post"] = "Ashenvale",
+	["Stonetalon Peak"] = "Stonetalon Mountains", ["Sun Rock Retreat"] = "Stonetalon Mountains",
+	["Nijel's Point"] = "Desolace", ["Shadowprey Village"] = "Desolace",
+	["Feathermoon Stronghold"] = "Feralas", ["Camp Mojache"] = "Feralas",
+	["Theramore"] = "Dustwallow Marsh", ["Brackenwall Village"] = "Dustwallow Marsh",
+	["Ratchet"] = "The Barrens", ["The Crossroads"] = "The Barrens", ["Camp Taurajo"] = "The Barrens",
+	["Freewind Post"] = "Thousand Needles", ["Gadgetzan"] = "Tanaris",
+	["Marshal's Refuge"] = "Un'Goro Crater", ["Talonbranch Glade"] = "Felwood",
+	["Bloodvenom Post"] = "Felwood", ["Everlook"] = "Winterspring",
+	["Cenarion Hold"] = "Silithus", ["Talrendis Point"] = "Azshara",
+	["Razor Hill"] = "Durotar", ["Bloodhoof Village"] = "Mulgore",
+	["Dolanaar"] = "Teldrassil", ["Rut'theran Village"] = "Teldrassil",
+}
+
+-- NPCs you've talked to: name -> { mapID, x, y, at }, saved for the account.
+local function learnedNPCs()
+	PC.db.questNPCs = PC.db.questNPCs or {}
+	return PC.db.questNPCs
+end
+
+-- Talking to an NPC (quest, gossip, vendor...): you stand next to them, so
+-- your spot is theirs. Not inside instances (their maps don't line up).
+local function noteNPC()
+	if IsInInstance() or not UnitExists("npc") or UnitIsPlayer("npc") then return end
+	local name = UnitName("npc")
+	if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) or name == "" then return end
+	local map = C_Map.GetBestMapForUnit("player")
+	local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+	if not pos then return end
+	local x, y = pos:GetXY()
+	if not (x and y) or (x == 0 and y == 0) then return end
+	learnedNPCs()[name] = { mapID = map, x = x, y = y, at = time() }
+end
+
+-- Zone maps by name (no continents, caves or dungeon maps), built once.
+local zoneNames
+local function zonesByName()
+	if zoneNames then return zoneNames end
+	mapNamed("") -- builds mapsByName
+	zoneNames = {}
+	for name, id in pairs(mapsByName or {}) do
+		local ok, info = pcall(C_Map.GetMapInfo, id)
+		if ok and info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Zone then
+			zoneNames[name] = id
+		end
+	end
+	return zoneNames
+end
+
+-- The place named first in `text`: { mapID, x?, y?, name } or nil.
+local function placeIn(text)
+	if type(text) ~= "string" or text == "" then return nil end
+	local best, bestAt, bestLen
+	-- Whole words only: "Brill" isn't in "Brilliant".
+	local function findWord(name)
+		local from = 1
+		while true do
+			local s, e = string.find(text, name, from, true)
+			if not s then return nil end
+			local before, after = text:sub(s - 1, s - 1), text:sub(e + 1, e + 1)
+			if not before:match("%w") and not after:match("%w") then return s end
+			from = s + 1
+		end
+	end
+	local function try(name, mapID, x, y)
+		if not mapID or name == "" then return end
+		local at = findWord(name)
+		if not at then return end
+		if not best or at < bestAt or (at == bestAt and (#name > bestLen or (#name == bestLen and x and not best.x))) then
+			best, bestAt, bestLen = { mapID = mapID, x = x, y = y, name = name }, at, #name
+		end
+	end
+	for name, l in pairs(learnedNPCs()) do try(name, l.mapID, l.x, l.y) end
+	for name, zone in pairs(NPC_ZONES) do try(name, mapNamed(zone)) end
+	for name, zone in pairs(TOWNS) do try(name, mapNamed(zone)) end
+	for name, id in pairs(zonesByName()) do try(name, id) end
+	return best
+end
+
+-- The quest's "Speak with..." summary. GetQuestLogQuestText takes a log index
+-- on newer clients but only reads the SELECTED quest on older ones, which
+-- would hand back another quest's text: so it's only trusted when the quest
+-- is the selected one, or once two different quests gave two different texts.
+local summaryCache, indexArgWorks = {}, nil
+local function readSummary(index)
+	local ok, _, objectives = pcall(GetQuestLogQuestText, index)
+	if ok and type(objectives) == "string" and objectives ~= "" then return objectives end
+	return nil
+end
+local function questSummary(questID)
+	if summaryCache[questID] then return summaryCache[questID] end
+	if not (GetQuestLogQuestText and C_QuestLog.GetLogIndexForQuestID) then return nil end
+	local ok, index = pcall(C_QuestLog.GetLogIndexForQuestID, questID)
+	if not (ok and index) then return nil end
+	local selected
+	if C_QuestLog.GetSelectedQuest then
+		local okS, s = pcall(C_QuestLog.GetSelectedQuest)
+		selected = okS and s
+	end
+	local text
+	if selected == questID then
+		text = readSummary()
+	else
+		if indexArgWorks == nil then
+			-- Probe once: another quest's text must differ from this one's.
+			for i = 1, C_QuestLog.GetNumQuestLogEntries() do
+				local e = C_QuestLog.GetInfo(i)
+				if e and not e.isHeader and e.questID ~= questID then
+					local a, b = readSummary(index), readSummary(i)
+					if a and b then indexArgWorks = (a ~= b) end
+					break
+				end
+			end
+		end
+		if indexArgWorks then text = readSummary(index) end
+	end
+	summaryCache[questID] = text
+	return text
+end
+
+-- Where the quest's text says to go: { mapID, x?, y?, name } or nil.
+-- Unfinished objectives first, then the summary. The summary often names the
+-- turn-in town too ("...and return to Lakeshire"), so it's only read when the
+-- game gives the quest no map of its own (withSummary).
+local function questPlaceFromText(questID, withSummary)
+	if C_QuestLog.GetQuestObjectives then
+		local ok, objs = pcall(C_QuestLog.GetQuestObjectives, questID)
+		if ok and objs then
+			for pass = 1, 2 do
+				for _, o in ipairs(objs) do
+					if (pass == 1) == (not o.finished) then
+						local p = placeIn(o.text)
+						if p then return p end
+					end
+				end
+			end
+		end
+	end
+	return withSummary and placeIn(questSummary(questID)) or nil
+end
+
+-- The quest's place when it has no marker on your map, best source first:
+-- its objectives' text, the game's map for it, its summary's text, its log
+-- header. Returns (uiMapID, dungeonName, spot) where spot has x/y if known.
+local function questPlace(questID)
+	local gameMap = getQuestUiMapID(questID)
+	local p = questPlaceFromText(questID, not gameMap)
+	if p then return p.mapID, nil, p end
+	if gameMap then return gameMap end
+	return questPlaceFromHeader(questID)
+end
+
 -- uiMapID -> its own name, or nil if unresolvable.
 local function mapName(uiMapID)
 	local ok, info = pcall(C_Map.GetMapInfo, uiMapID)
@@ -388,9 +587,7 @@ local EAST_CONTINENT = "Eastern Kingdoms"
 function Quests.GetFocusedOutOfZoneInfo()
 	local focusedQuestID = getFocusedQuestID()
 	if not focusedQuestID then return nil end
-	local questUiMapID = getQuestUiMapID(focusedQuestID)
-	local dungeon
-	if not questUiMapID then questUiMapID, dungeon = questPlaceFromHeader(focusedQuestID) end
+	local questUiMapID, dungeon = questPlace(focusedQuestID)
 	if not questUiMapID then return nil end
 
 	local label = mapName(questUiMapID)
@@ -439,11 +636,12 @@ function Quests.GetAll()
 				or (watchedIDs and watchedIDs[info.questID])
 			if shouldShow then
 				local x, y = findPosition(info.questID, uiMapID, poiCache)
-				if not (x and y) and not getQuestUiMapID(info.questID) then
-					-- A dungeon quest in the zone you're in: point at the entrance.
-					local _, _, entrance = questPlaceFromHeader(info.questID)
-					if entrance and entrance.x and entrance.y and entrance.mapID == uiMapID then
-						x, y = entrance.x, entrance.y
+				if not (x and y) then
+					-- An NPC you've met named in the quest text, or a dungeon
+					-- quest's entrance, in the zone you're in: point there.
+					local _, _, spot = questPlace(info.questID)
+					if spot and spot.x and spot.y then
+						x, y = convertSpot(spot.mapID, spot.x, spot.y, uiMapID)
 					end
 				end
 				if x and y then
@@ -594,6 +792,17 @@ local function questZoneTest()
 		table.sort(t)
 		add("quest log info: " .. table.concat(t, ", "))
 	end
+
+	add("")
+	add("quest summary (when readable): " .. tostring(questSummary(id)))
+	local tp = questPlaceFromText(id, true)
+	add("place named in the quest text: " .. (tp and (tp.name .. " -> " .. chainText(tp.mapID)
+		.. (tp.x and string.format(" at %.1f, %.1f", tp.x * 100, tp.y * 100) or " (zone only)")) or "none"))
+	local qm, qd = questPlace(id)
+	add("place Wayfinder uses: " .. (qm and chainText(qm) or "none") .. (qd and (" (dungeon " .. qd .. ")") or ""))
+	local nNPC = 0
+	for _ in pairs(learnedNPCs()) do nNPC = nNPC + 1 end
+	add("NPCs learned so far: " .. nNPC)
 
 	local e = dungeonEntrance(header)
 	add("dungeon entrance Wayfinder uses: " .. (e and (chainText(e.mapID)
@@ -1128,6 +1337,12 @@ function Quests.Init()
 	local learnEv = CreateFrame("Frame")
 	learnEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 	learnEv:SetScript("OnEvent", function() pcall(learnOnArrival) end)
+	local npcEv = CreateFrame("Frame")
+	for _, e in ipairs({ "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS",
+		"QUEST_COMPLETE", "MERCHANT_SHOW", "TRAINER_SHOW" }) do
+		pcall(npcEv.RegisterEvent, npcEv, e)
+	end
+	npcEv:SetScript("OnEvent", function() pcall(noteNPC) end)
 	local ev = CreateFrame("Frame")
 	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_CONTROL_GAINED",
 		"PLAYER_REGEN_ENABLED", "QUEST_ACCEPTED" }) do
