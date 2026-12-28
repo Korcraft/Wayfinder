@@ -768,6 +768,31 @@ local MINIMAP_YARDS = {
 	outdoor = { [0] = 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 },
 }
 local miniPins = {}
+local miniCatcher -- the Shift/Alt+click frame over the minimap (setupMinimapClicks)
+
+-- Shift+click on one of your own waypoints removes it (a permanent one asks
+-- first). True if it did.
+local function removeMiniPin(pin)
+	local wp = pin.wp
+	if not (wp and wp.mine) then return false end
+	GameTooltip:Hide()
+	if wp.kind == "P" then
+		StaticPopup_Show("WAYFINDER_DELETE_PERMANENT", wp.name, nil, wp.id)
+	else
+		PC.Waypoints.RemoveByID(wp.id)
+	end
+	return true
+end
+
+-- Keeps the pins above the click catcher: if the minimap's frame level
+-- changes after they're made (another minimap addon), the catcher could end
+-- up on top and Shift+click on a pin added a waypoint instead of removing it
+-- (2026-12-28).
+local function pinLevel()
+	local level = Minimap:GetFrameLevel() + 5
+	if miniCatcher then level = math.max(level, miniCatcher:GetFrameLevel() + 1) end
+	return level
+end
 
 local function makeMiniPin()
 	local pin = CreateFrame("Frame", nil, Minimap)
@@ -786,14 +811,8 @@ local function makeMiniPin()
 	-- Shift+click one of your own waypoints to remove it, same as on the world
 	-- map (a permanent one asks first). Party members' can't be removed.
 	pin:SetScript("OnMouseUp", function(self, button)
-		local wp = self.wp
-		if button ~= "LeftButton" or not IsShiftKeyDown() or not (wp and wp.mine) then return end
-		GameTooltip:Hide()
-		if wp.kind == "P" then
-			StaticPopup_Show("WAYFINDER_DELETE_PERMANENT", wp.name, nil, wp.id)
-		else
-			PC.Waypoints.RemoveByID(wp.id)
-		end
+		if button ~= "LeftButton" or not IsShiftKeyDown() then return end
+		removeMiniPin(self)
 	end)
 	return pin
 end
@@ -837,10 +856,18 @@ local function setupMinimapClicks()
 	catcher:SetAllPoints(Minimap)
 	catcher:SetFrameLevel(Minimap:GetFrameLevel() + 4)
 	catcher:EnableMouse(false)
+	miniCatcher = catcher
 	catcher:SetScript("OnMouseUp", function(_, button)
 		if button ~= "LeftButton" then return end
 		local permanent = IsAltKeyDown() and not IsShiftKeyDown()
 		if not (permanent or IsShiftKeyDown()) then return end
+		-- Shift+click on one of your waypoints removes it, even if this frame
+		-- got the click instead of the pin.
+		if IsShiftKeyDown() then
+			for _, pin in ipairs(miniPins) do
+				if pin:IsShown() and pin:IsMouseOver() and removeMiniPin(pin) then return end
+			end
+		end
 		local v = minimapView()
 		if not v then return end
 		local scale = Minimap:GetEffectiveScale()
@@ -878,6 +905,8 @@ function MapPins.UpdateMinimap()
 			used = used + 1
 			local pin = miniPins[used] or makeMiniPin()
 			miniPins[used] = pin
+			local level = pinLevel()
+			if pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
 			local sz = math.max(12, math.floor(PC.Waypoints.MapIconSize() * 0.8 + 0.5))
 			pin:SetSize(sz, sz)
 			local c = PC.Waypoints.ColorFor(wp)
