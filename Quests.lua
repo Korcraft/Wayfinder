@@ -433,8 +433,46 @@ local function zonesByName()
 	return zoneNames
 end
 
+-- Subzones (Andorhal, Chillwind Camp...) of a zone and where they are, read
+-- from the game's own map: the areas you've explored at each point of a grid
+-- over it, each area's spot the middle of its points. Built once per zone,
+-- when a quest there has no marker (Araj's Scarab, 2026-12-30: "Focus Quest -
+-- Western Plaguelands" while standing in it). Unexplored areas don't show.
+local SUBZONE_GRID = 50
+local subzoneCache = {}
+local function subzoneSpots(mapID)
+	if subzoneCache[mapID] then return subzoneCache[mapID] end
+	local spots = {}
+	subzoneCache[mapID] = spots
+	local getIDs = C_MapExplorationInfo and C_MapExplorationInfo.GetExploredAreaIDsAtPosition
+	if not (getIDs and C_Map.GetAreaInfo and CreateVector2D) then return spots end
+	local sums = {}
+	for i = 0, SUBZONE_GRID - 1 do
+		for j = 0, SUBZONE_GRID - 1 do
+			local x, y = (i + 0.5) / SUBZONE_GRID, (j + 0.5) / SUBZONE_GRID
+			local ok, ids = pcall(getIDs, mapID, CreateVector2D(x, y))
+			if ok and type(ids) == "table" then
+				for _, id in ipairs(ids) do
+					local t = sums[id] or { x = 0, y = 0, n = 0 }
+					t.x, t.y, t.n = t.x + x, t.y + y, t.n + 1
+					sums[id] = t
+				end
+			end
+		end
+	end
+	for id, t in pairs(sums) do
+		local ok, name = pcall(C_Map.GetAreaInfo, id)
+		if ok and type(name) == "string" and name ~= "" then
+			local old = spots[name]
+			if not old or t.n > old.n then spots[name] = { x = t.x / t.n, y = t.y / t.n, n = t.n } end
+		end
+	end
+	return spots
+end
+
 -- The place named first in `text`: { mapID, x?, y?, name } or nil.
-local function placeIn(text)
+-- subzoneMap: also look for that zone's subzones (with their spots).
+local function placeIn(text, subzoneMap)
 	if type(text) ~= "string" or text == "" then return nil end
 	local best, bestAt, bestLen
 	-- Whole words only: "Brill" isn't in "Brilliant".
@@ -460,6 +498,9 @@ local function placeIn(text)
 	for name, zone in pairs(NPC_ZONES) do try(name, mapNamed(zone)) end
 	for name, zone in pairs(TOWNS) do try(name, mapNamed(zone)) end
 	for name, id in pairs(zonesByName()) do try(name, id) end
+	if subzoneMap then
+		for name, spot in pairs(subzoneSpots(subzoneMap)) do try(name, subzoneMap, spot.x, spot.y) end
+	end
 	return best
 end
 
@@ -525,14 +566,40 @@ local function questPlaceFromText(questID, withSummary)
 	return withSummary and placeIn(questSummary(questID)) or nil
 end
 
+-- A subzone of `mapID` named in the quest's objectives or summary, with its
+-- spot, or nil. Only for a zone map (not a city or a dungeon).
+local function subzonePlace(questID, mapID)
+	if not mapID then return nil end
+	local okI, info = pcall(C_Map.GetMapInfo, mapID)
+	if not (okI and info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Zone) then return nil end
+	local function found(text)
+		local p = placeIn(text, mapID)
+		if p and p.x and p.mapID == mapID then return p end
+	end
+	if C_QuestLog.GetQuestObjectives then
+		local ok, objs = pcall(C_QuestLog.GetQuestObjectives, questID)
+		if ok and objs then
+			for _, o in ipairs(objs) do
+				local p = not o.finished and found(o.text)
+				if p then return p end
+			end
+		end
+	end
+	return found(questSummary(questID))
+end
+
 -- The quest's place when it has no marker on your map, best source first:
 -- its objectives' text, the game's map for it, its summary's text, its log
 -- header. Returns (uiMapID, dungeonName, spot) where spot has x/y if known.
+-- Known only as a zone: a subzone the quest names gives it a spot.
 local function questPlace(questID)
 	local gameMap = getQuestUiMapID(questID)
 	local p = questPlaceFromText(questID, not gameMap)
-	if p then return p.mapID, nil, p end
-	if gameMap then return gameMap end
+	if p then
+		if not p.x then p = subzonePlace(questID, p.mapID) or p end
+		return p.mapID, nil, p
+	end
+	if gameMap then return gameMap, nil, subzonePlace(questID, gameMap) end
 	return questPlaceFromHeader(questID)
 end
 
@@ -598,6 +665,9 @@ function Quests.GetFocusedOutOfZoneInfo()
 	if dungeon then label = dungeon .. " - " .. label end -- "Krol'dok Stronghold - Riverglades"
 
 	local playerUiMapID = C_Map.GetBestMapForUnit("player")
+	-- You're in that zone and still nothing to point at: say so, rather than
+	-- only naming the zone you're standing in.
+	if playerUiMapID == questUiMapID and not dungeon then label = label .. " - no map marker" end
 	local questContinent = continentName(questUiMapID)
 	local playerContinent = playerUiMapID and continentName(playerUiMapID)
 
@@ -801,8 +871,16 @@ local function questZoneTest()
 	local tp = questPlaceFromText(id, true)
 	add("place named in the quest text: " .. (tp and (tp.name .. " -> " .. chainText(tp.mapID)
 		.. (tp.x and string.format(" at %.1f, %.1f", tp.x * 100, tp.y * 100) or " (zone only)")) or "none"))
-	local qm, qd = questPlace(id)
-	add("place Wayfinder uses: " .. (qm and chainText(qm) or "none") .. (qd and (" (dungeon " .. qd .. ")") or ""))
+	local qm, qd, qs = questPlace(id)
+	add("place Wayfinder uses: " .. (qm and chainText(qm) or "none") .. (qd and (" (dungeon " .. qd .. ")") or "")
+		.. ((qs and qs.x) and string.format(" at %.1f, %.1f (%s)", qs.x * 100, qs.y * 100, tostring(qs.name)) or ""))
+	local zm = qm or me
+	if zm then
+		local names = {}
+		for name in pairs(subzoneSpots(zm)) do names[#names + 1] = name end
+		table.sort(names)
+		add("explored subzones of " .. tostring(mapName(zm)) .. ": " .. (#names > 0 and table.concat(names, ", ") or "none found"))
+	end
 	local nNPC = 0
 	for _ in pairs(learnedNPCs()) do nNPC = nNPC + 1 end
 	add("NPCs learned so far: " .. nNPC)
