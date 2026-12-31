@@ -349,6 +349,30 @@ end
 -- gesture (just a hover tooltip with the node name + discovered status).
 -- ---------------------------------------------------------------------------
 
+-- Where a service icon is drawn. /wf maplayers (2026-12-31) showed why
+-- frame levels alone couldn't put them under quest icons: the map draws
+-- everything in its scroll area (tiles at 2002, quest icons 2741+) as one
+-- layer at level 2 next to WorldMapFrame's own children, so a pin on
+-- WorldMapFrame at 51 is always on top. (That's also why the canvas pins
+-- once looked invisible: a canvas child at level ~51 sits under the map
+-- tiles at 2002.) So:
+-- level given: the pin goes INSIDE the scroll area (parent = canvas) at
+-- that level, scaled so it keeps its size in WorldMapFrame units.
+-- level nil: the old way, on WorldMapFrame above the whole map.
+local function setPinLayer(pin, level)
+	if level then
+		local canvas = WorldMapFrame:GetCanvas()
+		if pin:GetParent() ~= canvas then pin:SetParent(canvas) end
+		local s = WorldMapFrame:GetEffectiveScale() / canvas:GetEffectiveScale()
+		if math.abs(pin:GetScale() - s) > 0.0001 then pin:SetScale(s) end
+	else
+		if pin:GetParent() ~= WorldMapFrame then pin:SetParent(WorldMapFrame) end
+		if pin:GetScale() ~= 1 then pin:SetScale(1) end
+		level = WorldMapFrame:GetFrameLevel() + 50
+	end
+	if pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
+end
+
 local flightPinPool = {}
 local flightPinUsed = 0
 
@@ -371,7 +395,7 @@ local function acquireFlightPin(level)
 		pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		flightPinPool[flightPinUsed] = pin
 	end
-	if level and pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
+	setPinLayer(pin, level)
 	pin:Show()
 	return pin
 end
@@ -417,7 +441,7 @@ local function makeLocationPinPool()
 			pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			pool[used] = pin
 		end
-		if level and pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
+		setPinLayer(pin, level)
 		pin:Show()
 		return pin
 	end
@@ -435,8 +459,9 @@ local beginCorpsePins, acquireCorpsePin, endCorpsePins = makeLocationPinPool()
 
 local function placePin(pin, canvas, width, height, x, y)
 	pin:ClearAllPoints()
-	-- relativeTo = canvas (tracks the right map location); parent stays
-	-- WorldMapFrame (the only thing confirmed to actually render).
+	-- relativeTo = canvas (tracks the right map location); parent is
+	-- WorldMapFrame, or the canvas for service icons (see setPinLayer) --
+	-- either way the offset is converted into the pin's own scale below.
 	--
 	-- CALIBRATED from a real screenshot: the pin was consistently landing
 	-- at ~62% of the distance from the canvas's corner to the actual click,
@@ -449,28 +474,35 @@ local function placePin(pin, canvas, width, height, x, y)
 	-- different effective scale than WorldMapFrame (plausible if it scales
 	-- itself for zooming), that mismatch shrinks/grows the offset by
 	-- exactly their scale ratio -- so convert through it explicitly.
-	local scale = canvas:GetEffectiveScale() / WorldMapFrame:GetEffectiveScale()
+	local scale = canvas:GetEffectiveScale() / pin:GetEffectiveScale()
 	pin:SetPoint("CENTER", canvas, "TOPLEFT", x * width * scale, -y * height * scale)
 end
 
 -- Service icons (flight points, auction house, bank, mailbox, inn) sit
--- just UNDER the game's own quest icons (objectives, turn-ins), so a quest
--- marker on top of a bank is never hidden. Our pins are parented to
--- WorldMapFrame (see the note at the top), so this is done purely with
--- frame levels: one below the lowest shown quest pin, but still above the
--- map's own explored-area tiles. No quest pins shown: the old level.
+-- just UNDER the game's own quest icons (objectives, turn-ins), inside the
+-- map's scroll area (see setPinLayer). Level: one below the lowest shown
+-- quest pin, but above the map tiles, fog and quest areas. No quest pins
+-- shown: just above those. Nothing readable: nil, the old way.
 -- Waypoints, party members and your corpse stay on top of everything.
+-- Read from the map's pin pools (EnumerateAllPins doesn't exist here).
 local function scanMapLayers()
 	local questLow, baseHigh
-	if not WorldMapFrame.EnumerateAllPins then return end
-	for pin in WorldMapFrame:EnumerateAllPins() do
-		if pin:IsShown() then
-			local t = string.lower(tostring(pin.pinTemplate or ""))
-			local lvl = pin:GetFrameLevel()
-			if t:find("quest", 1, true) then
-				if not questLow or lvl < questLow then questLow = lvl end
-			elseif t:find("exploration", 1, true) then
-				if not baseHigh or lvl > baseHigh then baseHigh = lvl end
+	if type(WorldMapFrame.pinPools) ~= "table" then return end
+	for template, pool in pairs(WorldMapFrame.pinPools) do
+		local t = string.lower(tostring(template))
+		local isQuest = t:find("quest", 1, true) and not t:find("blob", 1, true)
+		local isBase = t:find("exploration", 1, true) or t:find("fog", 1, true)
+			or t:find("blob", 1, true) or t:find("highlight", 1, true)
+		if (isQuest or isBase) and type(pool) == "table" and pool.EnumerateActive then
+			for pin in pool:EnumerateActive() do
+				if pin:IsShown() then
+					local lvl = pin:GetFrameLevel()
+					if isQuest then
+						if not questLow or lvl < questLow then questLow = lvl end
+					elseif not baseHigh or lvl > baseHigh then
+						baseHigh = lvl
+					end
+				end
 			end
 		end
 	end
@@ -478,13 +510,12 @@ local function scanMapLayers()
 end
 
 local function serviceLevel()
-	local default = WorldMapFrame:GetFrameLevel() + 50
 	local ok, questLow, baseHigh = pcall(scanMapLayers)
-	if not ok or not questLow then return default end
+	if not ok then return nil end
+	if not questLow then return baseHigh and (baseHigh + 1) or nil end
 	local level = questLow - 1
-	if baseHigh and level <= baseHigh then level = baseHigh + 1 end
-	if level >= questLow then return default end
-	return math.min(level, default)
+	if baseHigh and level <= baseHigh then return nil end
+	return level
 end
 
 -- /wf maplayers: test window listing what's drawn on the open map, by pin
@@ -560,7 +591,8 @@ function MapPins.LayerTest()
 	local ok, q, b = pcall(scanMapLayers)
 	table.insert(lines, "lowest quest level=" .. tostring(q) .. "  highest exploration level=" .. tostring(b)
 		.. (ok and "" or ("  ERROR " .. tostring(q))))
-	table.insert(lines, "service icons use level " .. serviceLevel() .. " (default " .. (WorldMapFrame:GetFrameLevel() + 50) .. ")")
+	local lvl = serviceLevel()
+	table.insert(lines, "service icons: " .. (lvl and ("inside the map at level " .. lvl) or ("above the map at level " .. (WorldMapFrame:GetFrameLevel() + 50))))
 	PC.ShowCopyableText("Wayfinder map layers test", table.concat(lines, "\n"))
 end
 
