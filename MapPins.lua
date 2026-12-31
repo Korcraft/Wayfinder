@@ -833,6 +833,54 @@ function MapPins.Refresh()
 	endCorpsePins()
 end
 
+-- /wf minimaplayers: test window listing every shown frame on and around
+-- the minimap (Minimap's children, and MinimapCluster's), with texture,
+-- strata and level -- to find out whether the game's quest icons there are
+-- frames (which can be layered over our pins) or drawn into the minimap
+-- itself (which nothing can go under).
+function MapPins.MinimapLayerTest()
+	local lines = {}
+	table.insert(lines, "Minimap strata=" .. Minimap:GetFrameStrata() .. " level=" .. Minimap:GetFrameLevel()
+		.. "  zoom=" .. tostring(Minimap:GetZoom()))
+	local function texOf(f)
+		for _, r in ipairs({ f:GetRegions() }) do
+			if r.GetTexture and r:IsShown() then
+				local ok, t = pcall(r.GetTexture, r)
+				if ok and t then return tostring(t) end
+			end
+		end
+		return "-"
+	end
+	local function walk(f, path, depth)
+		if depth > 5 then return end
+		for _, c in ipairs({ f:GetChildren() }) do
+			if c:IsShown() then
+				local name = c:GetName() or c:GetObjectType()
+				table.insert(lines, string.format("  L%d %s  %s>%s  tex=%s  %.0fx%.0f", c:GetFrameLevel(), c:GetFrameStrata(),
+					path, name, texOf(c), c:GetWidth(), c:GetHeight()))
+				if #lines > 300 then return end
+				walk(c, path .. ">" .. name, depth + 1)
+			end
+		end
+	end
+	table.insert(lines, "")
+	table.insert(lines, "Minimap children:")
+	walk(Minimap, "M", 1)
+	if MinimapCluster then
+		table.insert(lines, "")
+		table.insert(lines, "MinimapCluster children (not under Minimap):")
+		for _, c in ipairs({ MinimapCluster:GetChildren() }) do
+			if c ~= Minimap and c:IsShown() then
+				table.insert(lines, string.format("  L%d %s  C>%s  tex=%s", c:GetFrameLevel(), c:GetFrameStrata(),
+					c:GetName() or c:GetObjectType(), texOf(c)))
+			end
+		end
+	end
+	table.insert(lines, "")
+	table.insert(lines, "Blip texture: " .. tostring(Minimap.GetBlipTexture and select(2, pcall(Minimap.GetBlipTexture, Minimap)) or "n/a"))
+	PC.ShowCopyableText("Wayfinder minimap layers test", table.concat(lines, "\n"))
+end
+
 local function setupMapClickGestures()
 	WorldMapFrame.ScrollContainer:HookScript("OnMouseDown", function(_, button)
 		recordPress(button)

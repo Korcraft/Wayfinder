@@ -217,6 +217,7 @@ local function printHelp()
 	print("  /wf questcheck     - print exactly why quests are/aren't showing on the compass")
 	print("  /wf questzone      - test window: where the game says your focused quest is")
 	print("  /wf maplayers      - test window: what's drawn on the open map, and in which order")
+	print("  /wf minimaplayers  - test window: what's drawn on the minimap, and in which order")
 	print("  /wf focuswatch     - start/stop: log where the game points for your focused quest")
 	print("  /wf flightcount    - window listing the flight points you have and don't have, per continent")
 	print("  /wf flightcheck    - print exactly what flight points are returned for your current zone")
@@ -348,6 +349,8 @@ SlashCmdList.WAYFINDER = function(msg)
 		if PC.Compass then PC.Compass.FacingProbe() end
 	elseif cmd == "questcheck" then
 		if PC.Quests then PC.Quests.Debug() end
+	elseif cmd == "minimaplayers" then
+		if PC.MapPins and PC.MapPins.MinimapLayerTest then PC.MapPins.MinimapLayerTest() end
 	elseif cmd == "maplayers" then
 		if PC.MapPins and PC.MapPins.LayerTest then PC.MapPins.LayerTest() end
 	elseif cmd == "questzone" then
