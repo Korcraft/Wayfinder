@@ -499,23 +499,64 @@ function MapPins.LayerTest()
 		.. " level=" .. WorldMapFrame:GetFrameLevel())
 	local canvas = WorldMapFrame:GetCanvas()
 	table.insert(lines, "canvas strata=" .. canvas:GetFrameStrata() .. " level=" .. canvas:GetFrameLevel())
-	local byT = {}
-	if WorldMapFrame.EnumerateAllPins then
-		for pin in WorldMapFrame:EnumerateAllPins() do
-			local t = tostring(pin.pinTemplate or "?")
-			local e = byT[t] or { n = 0, shown = 0, strata = pin:GetFrameStrata() }
-			byT[t] = e
-			e.n = e.n + 1
-			if pin:IsShown() then e.shown = e.shown + 1 end
-			local l = pin:GetFrameLevel()
-			e.lo = math.min(e.lo or l, l); e.hi = math.max(e.hi or l, l)
+	-- Pin-related fields the map object carries on this client.
+	local fields = {}
+	for k, v in pairs(WorldMapFrame) do
+		if type(k) == "string" and (k:lower():find("pin", 1, true) or k:lower():find("provider", 1, true)) then
+			table.insert(fields, k .. "=" .. type(v))
 		end
-	else
-		table.insert(lines, "EnumerateAllPins missing")
 	end
-	for t, e in pairs(byT) do
-		table.insert(lines, string.format("  %s  pins=%d shown=%d strata=%s levels=%d-%d", t, e.n, e.shown, e.strata, e.lo, e.hi))
+	table.sort(fields)
+	table.insert(lines, "map fields: " .. (#fields > 0 and table.concat(fields, ", ") or "none"))
+	if type(WorldMapFrame.pinPools) == "table" then
+		for t, pool in pairs(WorldMapFrame.pinPools) do
+			local n = 0
+			if type(pool) == "table" and pool.EnumerateActive then
+				for _ in pool:EnumerateActive() do n = n + 1 end
+			end
+			table.insert(lines, "  pool " .. tostring(t) .. " active=" .. n)
+		end
 	end
+
+	-- Every shown frame under the map, grouped by where it sits and what
+	-- texture it shows, with its frame level range. Our own pins included
+	-- (the service icons show up with their Wayfinder texture paths).
+	local groups, order = {}, {}
+	local function texOf(f)
+		for _, r in ipairs({ f:GetRegions() }) do
+			if r.GetTexture and r:IsShown() then
+				local ok, t = pcall(r.GetTexture, r)
+				if ok and t then return tostring(t) end
+			end
+		end
+		return "-"
+	end
+	local function walk(f, path, depth)
+		if depth > 7 then return end
+		for _, c in ipairs({ f:GetChildren() }) do
+			if c:IsShown() then
+				local name = c:GetName() or c:GetObjectType()
+				local key = path .. ">" .. name .. "  tex=" .. texOf(c) .. "  strata=" .. c:GetFrameStrata()
+				local g = groups[key]
+				if not g then g = { n = 0 }; groups[key] = g; table.insert(order, key) end
+				g.n = g.n + 1
+				local l = c:GetFrameLevel()
+				g.lo = math.min(g.lo or l, l); g.hi = math.max(g.hi or l, l)
+				if not (c:GetName() and c:GetName():find("^DropDownList")) then
+					walk(c, path .. ">" .. name, depth + 1)
+				end
+			end
+		end
+	end
+	walk(WorldMapFrame, "W", 1)
+	table.insert(lines, "")
+	table.insert(lines, "shown frames (count, levels):")
+	for i, key in ipairs(order) do
+		if i > 250 then table.insert(lines, "... " .. (#order - 250) .. " more"); break end
+		local g = groups[key]
+		table.insert(lines, string.format("  x%d  L%d-%d  %s", g.n, g.lo, g.hi, key))
+	end
+	table.insert(lines, "")
 	local ok, q, b = pcall(scanMapLayers)
 	table.insert(lines, "lowest quest level=" .. tostring(q) .. "  highest exploration level=" .. tostring(b)
 		.. (ok and "" or ("  ERROR " .. tostring(q))))
