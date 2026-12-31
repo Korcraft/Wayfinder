@@ -352,7 +352,7 @@ end
 local flightPinPool = {}
 local flightPinUsed = 0
 
-local function acquireFlightPin()
+local function acquireFlightPin(level)
 	flightPinUsed = flightPinUsed + 1
 	local pin = flightPinPool[flightPinUsed]
 	if not pin then
@@ -371,6 +371,7 @@ local function acquireFlightPin()
 		pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		flightPinPool[flightPinUsed] = pin
 	end
+	if level and pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
 	pin:Show()
 	return pin
 end
@@ -397,7 +398,7 @@ end
 local function makeLocationPinPool()
 	local pool, used = {}, 0
 	local function beginPass() used = 0 end
-	local function acquire()
+	local function acquire(level)
 		used = used + 1
 		local pin = pool[used]
 		if not pin then
@@ -416,6 +417,7 @@ local function makeLocationPinPool()
 			pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			pool[used] = pin
 		end
+		if level and pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
 		pin:Show()
 		return pin
 	end
@@ -451,6 +453,76 @@ local function placePin(pin, canvas, width, height, x, y)
 	pin:SetPoint("CENTER", canvas, "TOPLEFT", x * width * scale, -y * height * scale)
 end
 
+-- Service icons (flight points, auction house, bank, mailbox, inn) sit
+-- just UNDER the game's own quest icons (objectives, turn-ins), so a quest
+-- marker on top of a bank is never hidden. Our pins are parented to
+-- WorldMapFrame (see the note at the top), so this is done purely with
+-- frame levels: one below the lowest shown quest pin, but still above the
+-- map's own explored-area tiles. No quest pins shown: the old level.
+-- Waypoints, party members and your corpse stay on top of everything.
+local function scanMapLayers()
+	local questLow, baseHigh
+	if not WorldMapFrame.EnumerateAllPins then return end
+	for pin in WorldMapFrame:EnumerateAllPins() do
+		if pin:IsShown() then
+			local t = string.lower(tostring(pin.pinTemplate or ""))
+			local lvl = pin:GetFrameLevel()
+			if t:find("quest", 1, true) then
+				if not questLow or lvl < questLow then questLow = lvl end
+			elseif t:find("exploration", 1, true) then
+				if not baseHigh or lvl > baseHigh then baseHigh = lvl end
+			end
+		end
+	end
+	return questLow, baseHigh
+end
+
+local function serviceLevel()
+	local default = WorldMapFrame:GetFrameLevel() + 50
+	local ok, questLow, baseHigh = pcall(scanMapLayers)
+	if not ok or not questLow then return default end
+	local level = questLow - 1
+	if baseHigh and level <= baseHigh then level = baseHigh + 1 end
+	if level >= questLow then return default end
+	return math.min(level, default)
+end
+
+-- /wf maplayers: test window listing what's drawn on the open map, by pin
+-- template, with frame levels and strata, plus the level we'd use.
+function MapPins.LayerTest()
+	local lines = {}
+	if not (WorldMapFrame and WorldMapFrame:IsShown()) then
+		PC.ShowCopyableText("Wayfinder map layers test", "Open the world map first, then run /wf maplayers again.")
+		return
+	end
+	table.insert(lines, "map " .. tostring(WorldMapFrame:GetMapID()) .. "  WorldMapFrame strata=" .. WorldMapFrame:GetFrameStrata()
+		.. " level=" .. WorldMapFrame:GetFrameLevel())
+	local canvas = WorldMapFrame:GetCanvas()
+	table.insert(lines, "canvas strata=" .. canvas:GetFrameStrata() .. " level=" .. canvas:GetFrameLevel())
+	local byT = {}
+	if WorldMapFrame.EnumerateAllPins then
+		for pin in WorldMapFrame:EnumerateAllPins() do
+			local t = tostring(pin.pinTemplate or "?")
+			local e = byT[t] or { n = 0, shown = 0, strata = pin:GetFrameStrata() }
+			byT[t] = e
+			e.n = e.n + 1
+			if pin:IsShown() then e.shown = e.shown + 1 end
+			local l = pin:GetFrameLevel()
+			e.lo = math.min(e.lo or l, l); e.hi = math.max(e.hi or l, l)
+		end
+	else
+		table.insert(lines, "EnumerateAllPins missing")
+	end
+	for t, e in pairs(byT) do
+		table.insert(lines, string.format("  %s  pins=%d shown=%d strata=%s levels=%d-%d", t, e.n, e.shown, e.strata, e.lo, e.hi))
+	end
+	local ok, q, b = pcall(scanMapLayers)
+	table.insert(lines, "lowest quest level=" .. tostring(q) .. "  highest exploration level=" .. tostring(b)
+		.. (ok and "" or ("  ERROR " .. tostring(q))))
+	table.insert(lines, "service icons use level " .. serviceLevel() .. " (default " .. (WorldMapFrame:GetFrameLevel() + 50) .. ")")
+	PC.ShowCopyableText("Wayfinder map layers test", table.concat(lines, "\n"))
+end
+
 function MapPins.Refresh()
 	if not (WorldMapFrame and WorldMapFrame:IsShown()) then return end
 	local shownMapID = WorldMapFrame:GetMapID()
@@ -458,6 +530,7 @@ function MapPins.Refresh()
 
 	local canvas = WorldMapFrame:GetCanvas()
 	local width, height = canvas:GetWidth(), canvas:GetHeight()
+	local svc = serviceLevel()
 
 	-- Player's own position on the CURRENTLY SHOWN map, if they're actually
 	-- standing on it -- used by the mailbox nearest-only filter below. Only
@@ -561,7 +634,7 @@ function MapPins.Refresh()
 	if PC.db.options.showFlightPathsMap then
 		for _, fp in ipairs(PC.FlightPoints.ForMap(shownMapID)) do
 			if fp.uiMapID == shownMapID then
-				local pin = acquireFlightPin()
+				local pin = acquireFlightPin(svc)
 				local sz = PC.db.options.mapFlightIconSize
 				pin:SetSize(sz, sz)
 				placePin(pin, canvas, width, height, fp.position.x, fp.position.y)
@@ -581,7 +654,7 @@ function MapPins.Refresh()
 	if PC.db.options.showAuctioneerMap then
 		for _, loc in ipairs(PC.Locations.GetAll("Auctioneer")) do
 			if loc.uiMapID == shownMapID then
-				local pin = acquireAuctioneerPin()
+				local pin = acquireAuctioneerPin(svc)
 				local sz = PC.db.options.mapLocationIconSize
 				pin:SetSize(sz, sz)
 				placePin(pin, canvas, width, height, loc.x, loc.y)
@@ -598,7 +671,7 @@ function MapPins.Refresh()
 	if PC.db.options.showBankMap then
 		for _, loc in ipairs(PC.Locations.GetAll("Banker")) do
 			if loc.uiMapID == shownMapID then
-				local pin = acquireBankPin()
+				local pin = acquireBankPin(svc)
 				local sz = PC.db.options.mapLocationIconSize
 				pin:SetSize(sz, sz)
 				placePin(pin, canvas, width, height, loc.x, loc.y)
@@ -629,7 +702,7 @@ function MapPins.Refresh()
 						nearest, nearestDistSq = loc, distSq
 					end
 				else
-					local pin = acquireMailboxPin()
+					local pin = acquireMailboxPin(svc)
 					local sz = PC.db.options.mapLocationIconSize
 					pin:SetSize(sz, sz)
 					placePin(pin, canvas, width, height, loc.x, loc.y)
@@ -640,7 +713,7 @@ function MapPins.Refresh()
 			end
 		end
 		if myX and nearest then
-			local pin = acquireMailboxPin()
+			local pin = acquireMailboxPin(svc)
 			local sz = PC.db.options.mapLocationIconSize
 			pin:SetSize(sz, sz)
 			placePin(pin, canvas, width, height, nearest.x, nearest.y)
@@ -656,7 +729,7 @@ function MapPins.Refresh()
 	if PC.db.options.showInnkeeperMap then
 		for _, loc in ipairs(PC.Locations.GetAll("Innkeeper")) do
 			if loc.uiMapID == shownMapID then
-				local pin = acquireInnkeeperPin()
+				local pin = acquireInnkeeperPin(svc)
 				local sz = PC.db.options.mapLocationIconSize
 				pin:SetSize(sz, sz)
 				placePin(pin, canvas, width, height, loc.x, loc.y)
