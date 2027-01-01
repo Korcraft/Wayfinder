@@ -354,6 +354,7 @@ end
 -- Famous quest NPCs whose home zone is beyond doubt. Zone names, looked up as
 -- maps at runtime. Anyone else is learned when you talk to them.
 local NPC_ZONES = {
+	["Haleh"] = "Winterspring",
 	["Highlord Bolvar Fordragon"] = "Stormwind City", ["Bolvar Fordragon"] = "Stormwind City",
 	["Lady Katrana Prestor"] = "Stormwind City", ["Lady Prestor"] = "Stormwind City",
 	["Count Remington Ridgewell"] = "Stormwind City", ["Milton Sheaf"] = "Stormwind City",
@@ -566,6 +567,36 @@ local function questPlaceFromText(questID, withSummary)
 	return withSummary and placeIn(questSummary(questID)) or nil
 end
 
+-- Quests whose text never says where to go, where the game's own map for
+-- them is only where you picked them up (The Dragon's Eye: "search the
+-- world for a being...", game map Stormwind, turned in to Haleh in
+-- Mazthoril, Winterspring). Title -> place text, read like quest text: an
+-- NPC you've talked to gives a spot, else a subzone you've explored, else
+-- the zone. Add more here as they turn up.
+local QUEST_HINTS = {
+	["The Dragon's Eye"] = "Haleh, Mazthoril, Winterspring",
+}
+
+local function hintPlace(questID)
+	local okT, title = pcall(C_QuestLog.GetTitleForQuestID, questID)
+	local hint = okT and title and QUEST_HINTS[title]
+	if not hint then return nil end
+	local p = placeIn(hint)
+	if not p or p.x then return p end
+	-- No spot yet (Haleh not met): an explored subzone it names gives one.
+	-- Names with no spot are dropped first, or they'd win for coming first.
+	local text = hint
+	for _ = 1, 5 do
+		local sub = placeIn(text, p.mapID)
+		if not sub then break end
+		if sub.x and sub.mapID == p.mapID then return sub end
+		local a, b = string.find(text, sub.name, 1, true)
+		if not a then break end
+		text = text:sub(1, a - 1) .. text:sub(b + 1)
+	end
+	return p
+end
+
 -- A subzone of `mapID` named in the quest's objectives or summary, with its
 -- spot, or nil. Only for a zone map (not a city or a dungeon).
 local function subzonePlace(questID, mapID)
@@ -593,6 +624,8 @@ end
 -- header. Returns (uiMapID, dungeonName, spot) where spot has x/y if known.
 -- Known only as a zone: a subzone the quest names gives it a spot.
 local function questPlace(questID)
+	local hint = hintPlace(questID)
+	if hint then return hint.mapID, nil, hint end
 	local gameMap = getQuestUiMapID(questID)
 	local p = questPlaceFromText(questID, not gameMap)
 	if p then
